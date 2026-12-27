@@ -9,6 +9,7 @@
 <meta name="theme-color" content="#9c141e">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="جامع الدرجات">
+<link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icons/apple.png"><link rel="icon" href="icons/192.png">
 <style>
 @font-face{font-family:'Readex Pro';font-weight:400;font-display:swap;src:url(fonts/rp-arabic-400.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0897-08FF,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC}
@@ -161,7 +162,7 @@ button{border:0;background:none;padding:0 14px;border-radius:10px}
 </style>
 <section id="review" hidden>
 <div id="photos" hidden></div>
-<div class="w"><h2 id="vt"></h2><p class="note" id="vn" hidden></p><div id="cards"></div></div>
+<div class="w"><h2 id="vt"></h2><p class="low" id="vs" style="margin:0 0 8px"></p><p class="note" id="vn" hidden></p><div id="cards"></div></div>
 </section>
 
 <style>
@@ -197,6 +198,8 @@ button{border:0;background:none;padding:0 14px;border-radius:10px}
 <div class="acts"><button class="go" id="test">حفظ المفتاح وتجربته</button><button class="alt" id="eye" style="min-height:48px">إظهار</button></div>
 <p id="keymsg" role="status"></p>
 <p class="low" style="margin:0">يُحفظ المفتاح على هذا الجهاز فقط ويُرسل إلى الخدمة نفسها. لا تعطه لأحد، ومن يستخدم التطبيق غيرك يضيف مفتاحه.</p>
+<h3>السرعة</h3>
+<label class="opt"><input type="checkbox" id="fst"><span><b>قراءة سريعة</b><span>تبدأ بنموذج أسرع وترسل صورة أصغر. تناسب الأرقام الواضحة والأوراق القليلة الدرجات. أوقفها للكشوف الطويلة والخط الصعب.</span></span></label>
 <h3>الخصوصية</h3>
 <label class="opt"><input type="checkbox" id="crp"><span><b>قص الصورة قبل إرسالها</b><span>تحدد جدول الدرجات فقط، وتبعد الأسماء. القص يحسّن القراءة أيضًا.</span></span></label>
 <h3>النسخة الاحتياطية</h3>

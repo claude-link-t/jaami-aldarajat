@@ -37,14 +37,14 @@ function open(id){cur=id;LS.set('cur',id);home()}
 function where(){$('where').textContent='الكشوف محفوظة على هذا الهاتف. الصور لا تُحفظ.'}
 
 /* ---------- settings ---------- */
-const cfg=Object.assign({svc:'gemini',keys:{},crop:false},LS.get('cfg',{}));
+const cfg=Object.assign({svc:'gemini',keys:{},crop:false,fast:false},LS.get('cfg',{}));
 const saveCfg=()=>LS.set('cfg',cfg);
 const hasKey=()=>!!cfg.keys[cfg.svc];
 const HOW={
   gemini:'<ol><li>افتح <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">صفحة المفاتيح في Google AI Studio</a> وسجّل الدخول بحساب Google.</li><li>أنشئ مفتاحًا (Create API key) وانسخه.</li><li>ألصقه هنا.</li></ol>',
   claude:'<ol><li>افتح <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">صفحة المفاتيح في Claude Console</a> وأنشئ حسابًا.</li><li>أضف رصيدًا، ثم أنشئ مفتاحًا (Create Key) وانسخه.</li><li>ألصقه هنا.</li></ol>'};
 function settings(need){
-  show('set');$('crp').checked=cfg.crop;$('svc-'+cfg.svc).checked=true;svcUI();
+  show('set');$('crp').checked=cfg.crop;$('fst').checked=cfg.fast;$('svc-'+cfg.svc).checked=true;svcUI();
   $('setneed').hidden=!need;
 }
 function svcUI(){
@@ -52,6 +52,7 @@ function svcUI(){
   $('how').innerHTML=HOW[cfg.svc];$('key').value=cfg.keys[cfg.svc]||'';$('keymsg').textContent=hasKey()?'المفتاح محفوظ.':'';$('keymsg').className='';
 }
 document.querySelectorAll('[name=svc]').forEach(r=>r.onchange=()=>{keepKey();cfg.svc=r.value;saveCfg();svcUI()});
+$('fst').onchange=e=>{cfg.fast=e.target.checked;saveCfg();svcMark()};
 $('crp').onchange=e=>{cfg.crop=e.target.checked;saveCfg();svcMark()};
 const svcMark=()=>document.querySelectorAll('.opt').forEach(o=>o.classList.toggle('on',o.querySelector('input').checked));
 const keepKey=()=>{const k=$('key').value.replace(/[^\x21-\x7e]/g,'');if(k)cfg.keys[cfg.svc]=k;else delete cfg.keys[cfg.svc];saveCfg()};
@@ -61,7 +62,7 @@ $('test').onclick=async()=>{
   keepKey();const m=$('keymsg');m.className='';
   if(!hasKey()){m.className='bad';m.textContent='ألصق المفتاح أولًا.';return}
   m.textContent='أجرّب المفتاح…';$('test').disabled=true;
-  try{await reach((x,plain)=>send(x,[],'Reply with only this JSON: {"ok":true}',plain,{}),undefined,null,2);m.className='good';m.textContent='المفتاح يعمل. يمكنك تصوير الدرجات الآن.'}
+  try{await reach((x,plain,light,signal)=>send(x,[],'Reply with only this JSON: {"ok":true}',plain,{signal}),undefined,null,2);m.className='good';m.textContent='المفتاح يعمل. يمكنك تصوير الدرجات الآن.'}
   catch(e){m.className='bad';m.textContent=(ERR[e?.code]||ERR.other)+(e?.status?` [${e.status}] `:' ')+(e?.msg||'')}
   $('test').disabled=false;
 };
@@ -140,6 +141,7 @@ Reply with only this JSON shape:
 {"cols":[{"t":"س1","max":10},{"t":"س2","max":10}],"rows":[{"name":"...","m":[8,7.5],"u":[1],"total":15.5}],"note":""}`;
 /* ---------- the reading service, called straight from the phone with the user's own key ---------- */
 const MODELS={gemini:['gemini-3.8-flash','gemini-3.6-flash','gemini-3.5-flash-lite'],claude:['claude-sonnet-5-6']};
+const FAST={gemini:['gemini-3.5-flash-lite','gemini-3.8-flash','gemini-3.6-flash'],claude:['claude-haiku-5-5','claude-sonnet-5-6']};
 const G='https://generativelanguage.googleapis.com/v1beta/',C='https://api.anthropic.com/v1/';
 const head=()=>cfg.svc==='gemini'?{'x-goog-api-key':cfg.keys.gemini}:{'x-api-key':cfg.keys.claude,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'};
 function problem(s,t){
@@ -180,7 +182,7 @@ async function models(){
 const T=(type,o)=>({type,...o}),NUL={nullable:true};
 const SCHEMA=T('OBJECT',{properties:{cols:T('ARRAY',{items:T('OBJECT',{properties:{t:T('STRING'),max:T('NUMBER',NUL)},required:['t']})}),rows:T('ARRAY',{items:T('OBJECT',{properties:{name:T('STRING'),m:T('ARRAY',{items:T('NUMBER',NUL)}),u:T('ARRAY',{items:T('INTEGER')}),total:T('NUMBER',NUL)},required:['name','m','u']})}),note:T('STRING')},required:['cols','rows','note']});
 const send=(m,imgs,prompt,plain,o)=>cfg.svc==='gemini'
-  ?post(`${G}models/${m}:streamGenerateContent?alt=sse`,JSON.stringify({contents:[{role:'user',parts:[...imgs.map(d=>({inline_data:{mime_type:'image/jpeg',data:d}})),{text:prompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:20000,...(plain<1?{responseSchema:SCHEMA}:{}),...(plain<2?{thinkingConfig:{thinkingLevel:'low'}}:{})}}),o)
+  ?post(`${G}models/${m}:streamGenerateContent?alt=sse`,JSON.stringify({contents:[{role:'user',parts:[...imgs.map(d=>({inline_data:{mime_type:'image/jpeg',data:d}})),{text:prompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:20000,...(plain<1?{responseSchema:SCHEMA}:{}),...(plain<2&&!/lite/.test(m)?{thinkingConfig:{thinkingLevel:'low'}}:{})}}),o)
   :post(C+'messages',JSON.stringify({model:m,max_tokens:16000,stream:true,messages:[{role:'user',content:[...imgs.map(d=>({type:'image',source:{type:'base64',media_type:'image/jpeg',data:d}})),{type:'text',text:prompt}]}]}),o);
 /* the answer so far, from the raw event stream */
 function answer(raw){
@@ -195,41 +197,56 @@ function answer(raw){
 }
 const LOOP=/\s{250,}$|(\S{1,8}?)\1{50,}$/; // a model that got stuck repeating itself
 const nap=(ms,signal)=>new Promise((ok,no)=>{const t=setTimeout(ok,ms);signal?.addEventListener('abort',()=>{clearTimeout(t);no({code:'cancelled'})})});
-/* Tries the best model first. When it is missing, crowded, out of quota, silent or stuck, the next one gets the photo;
-   after a silent or stuck one the request is also made lighter. */
+/* Asks the best model first. If it stays silent for a few seconds after the photo has arrived, the next one is asked
+   as well and the first complete answer wins. Missing, crowded or used-up models are passed over at once. */
+const HEDGE=6000;
 async function reach(job,signal,say,plain=0){ // plain: 0 full request, 1 without the answer's schema, 2 bare
-  // a model that just failed goes to the back of the queue for a while, so a pile of papers doesn't wait for it each time
-  const rest=LS.get('rest',{}),now=Date.now(),busy=m=>rest[m]>now?1:0;
-  let list=[...MODELS[cfg.svc]].sort((a,b)=>busy(a)-busy(b)),asked=false,first=null,again=true,light=false;const tried=new Set;
+  const rest=LS.get('rest',{}),busy=m=>rest[m]>Date.now()?1:0,nap4=(m,min)=>{rest[m]=Date.now()+min*60000;LS.set('rest',rest)};
+  let queue=[...(cfg.fast?FAST:MODELS)[cfg.svc]].sort((a,b)=>busy(a)-busy(b)),asked=false,round=1,light=!!cfg.fast;const used=new Set;
   for(;;){
-    const m=list.find(x=>!tried.has(x));
-    if(!m){
-      if(asked||first?.code!=='model')throw first;
-      asked=true;list=await models();if(!list.some(x=>!tried.has(x)))throw first;continue;
-    }
-    try{return await job(m,plain,light)}
-    catch(e){
-      if(!e||typeof e!=='object'||e.code==='cancelled')throw e;
-      e.model=m;
-      if(e.code==='other'&&e.status===400&&plain<2&&cfg.svc==='gemini'){plain=2;continue}
-      if(!['model','busy','limit','slow','loop','invalid_json'].includes(e.code))throw e;
-      if(!first||first.code==='model')first=e;
-      if(e.code==='busy'&&again){again=false;await nap(1500,signal);continue}
-      if(['slow','loop','invalid_json'].includes(e.code)){plain=Math.max(plain,1);light=true}
-      if(['busy','limit','slow'].includes(e.code)){rest[m]=Date.now()+(e.code==='limit'?30:10)*60000;LS.set('rest',rest)}
-      tried.add(m);if(list.some(x=>!tried.has(x)))say?.('أجرّب نموذجًا آخر…');
+    const errs=[];
+    try{
+      return await new Promise((ok,no)=>{
+        let live=0,over=false,timer=0;const runs=new Map;
+        const quit=(f,v)=>{if(over)return;over=true;clearTimeout(timer);signal?.removeEventListener('abort',stop);for(const c of runs.values())c.abort();f(v)};
+        const stop=()=>quit(no,{code:'cancelled'});
+        signal?.addEventListener('abort',stop);
+        const start=()=>{
+          if(over||!queue.length)return false;
+          const m=queue.shift(),c=new AbortController;let heard=false;runs.set(m,c);used.add(m);live++;
+          const go=lvl=>job(m,lvl,light,c.signal,{
+            sent(){if(over||heard)return;clearTimeout(timer);timer=setTimeout(()=>{if(start())say?.('الرد متأخر، أسأل نموذجًا آخر معه…')},HEDGE)},
+            heard(){if(!heard){heard=true;clearTimeout(timer)}}
+          }).catch(e=>{if(e?.code==='other'&&e.status===400&&lvl<2&&cfg.svc==='gemini')return go(2);throw e});
+          go(plain).then(v=>{if(over)return;runs.delete(m);for(const k of runs.keys())nap4(k,5);quit(ok,v)},e=>{
+            runs.delete(m);live--;if(over)return;
+            if(!e||typeof e!=='object')e={code:'other',msg:String(e)};
+            e.model=m;errs.push(e);
+            if(!['model','busy','limit','slow','loop','invalid_json'].includes(e.code)){quit(no,e);return}
+            if(e.code==='limit')nap4(m,30);if(e.code==='busy'||e.code==='slow')nap4(m,10);
+            if(['slow','loop','invalid_json'].includes(e.code)){plain=Math.max(plain,1);light=true}
+            if(start())say?.('أجرّب نموذجًا آخر…');else if(!live)quit(no,errs.find(x=>x.code!=='model')||e);
+          });
+          return true;
+        };
+        if(signal?.aborted)stop();else start();
+      });
+    }catch(e){
+      if(e?.code==='model'&&!asked){asked=true;queue=(await models()).filter(m=>!used.has(m));if(queue.length)continue}
+      if(e?.code==='busy'&&round===1&&errs.every(x=>x.code==='busy')){round=2;say?.('الخدمة مزدحمة، أعيد المحاولة…');await nap(2000,signal);queue=[...MODELS[cfg.svc]];continue}
+      throw e;
     }
   }
 }
 async function ask4marks(pages,strips,signal,say,onText){
-  const P=await Promise.all(pages.map(b64)),Q=await Promise.all(strips.map(b64));
-  return reach(async(m,plain,light)=>{
+  const P=await Promise.all(pages.map(b64)),Q=await Promise.all(strips.map(b64));let most=0;
+  return reach(async(m,plain,light,sig,tell)=>{
     const big=!light&&Q.length>0;let sent=false;
-    const raw=await send(m,big?[...P,...Q]:P,PROMPT(P.length,big),plain,{signal,
-      onUp:f=>{if(f<1)say(`أرسل الصورة… ${Math.round(f*100)}%`);else if(!sent){sent=true;say('وصلت الصورة، أنتظر القراءة…')}},
-      onText:x=>{const{text}=answer(x);if(LOOP.test(text.slice(-600)))throw{code:'loop',msg:'repeating output'};if(text)onText(text)}});
+    const raw=await send(m,big?[...P,...Q]:P,PROMPT(P.length,big),plain,{signal:sig,
+      onUp:f=>{if(f<1){if(!most)say(`أرسل الصورة… ${Math.round(f*100)}%`)}else if(!sent){sent=true;tell.sent();if(!most)say('وصلت الصورة، أنتظر القراءة…')}},
+      onText:x=>{const{text}=answer(x);if(LOOP.test(text.slice(-600)))throw{code:'loop',msg:'repeating output'};if(text){tell.heard();if(text.length>most){most=text.length;onText(text)}}}});
     const{text,stop}=answer(raw+'\n'),a=text.indexOf('{'),z=text.lastIndexOf('}');
-    try{const j=JSON.parse(text.slice(a,z+1));j.lite=/lite/.test(m);j.model=m;return j}
+    try{const j=JSON.parse(text.slice(a,z+1));j.lite=/lite|haiku/.test(m);j.model=m;return j}
     catch{throw{code:/refusal|SAFETY|PROHIBITED|BLOCK/i.test(stop)?'refused':'invalid_json',msg:`${stop||'no finish reason'}, ${text.length} chars`}}
   },signal,say);
 }
@@ -260,7 +277,7 @@ const cut=(im,x,y,w,h,max)=>new Promise((ok,no)=>{
 });
 const MOST=8;
 async function prep(fs){
-  const pages=[],strips=[],n=fs.length===1?3:fs.length===2?2:0;
+  const pages=[],strips=[],n=cfg.fast?0:fs.length===1?3:fs.length===2?2:0; // fast reading sends the page alone
   for(const f of fs){
     const im=await load(f),w=im.naturalWidth,H=im.naturalHeight;
     pages.push(await cut(im,0,0,w,H,1600));
@@ -306,7 +323,7 @@ function fail(e,note){
   $('shot').classList.add('off');$('again').hidden=code==='image_rejected';$('back').hidden=false;$('rcopy').hidden=false;
   $('barRead').hidden=true;$('barHome').hidden=appending;$('gear').hidden=false;
 }
-const VER='1.3';let tick=0,began=0,stage='',size=0;
+const VER='1.4';let tick=0,began=0,stage='',size=0;
 async function read(fs,add,ready){
   fs=[...fs];if(!fs.length)return;
   if(!hasKey()){settings(1);return}
@@ -318,7 +335,7 @@ async function read(fs,add,ready){
   }
   files=fs;appending=!!add;show('read');
   stage='';const say=t=>{stage=t;$('rt').textContent=t};say('أجهّز الصورة…');$('rp').textContent=$('rd').textContent='';
-  clearInterval(tick);began=Date.now();tick=setInterval(()=>{const n=Math.round((Date.now()-began)/1000);if(n>2)$('rp').textContent=`مرّت ${ar(n,'ثانية','ثانيتان','ثوانٍ','ثانية')}. قد تصل القراءة إلى دقيقة، ثم أجرّب نموذجًا آخر.`},1000);
+  clearInterval(tick);began=Date.now();tick=setInterval(()=>{const n=Math.round((Date.now()-began)/1000);if(n>2)$('rp').textContent=`مرّت ${ar(n,'ثانية','ثانيتان','ثوانٍ','ثانية')}.`},1000);
   $('again').hidden=$('back').hidden=$('rcopy').hidden=true;$('shot').classList.remove('off');$('shot').hidden=true;
   ctl=new AbortController();const mine=ctl;
   try{
@@ -332,12 +349,12 @@ async function read(fs,add,ready){
     });
     if(mine.signal.aborted)return;const got=toRows(j);
     if(!got.length){fail({code:'empty',model:j?.model,msg:`cols ${j?.cols?.length??'-'}, rows ${j?.rows?.length??'-'}`},String(j?.note||''));return}
-    const note=[String(j?.note||'').slice(0,300),j.lite?'النموذج الأدق مشغول، فقُرئت الصورة بنموذج أخف. راجع كل الأرقام.':''].filter(Boolean).join(' ');
+    const note=[String(j?.note||'').slice(0,300),j.lite?(cfg.fast?'قراءة سريعة. راجع الأرقام قبل الاعتماد.':'النموذج الأدق مشغول، فقُرئت الصورة بنموذج أخف. راجع كل الأرقام.'):''].filter(Boolean).join(' ');
     if(add&&draft){
       if(draft.rows.length===1&&got.length===1){const d=draft.rows[0];d.items.push(...got[0].items);d.written=got[0].written??d.written;d.name=d.name||got[0].name}
       else draft.rows.push(...got);
       draft.note=[draft.note,note].filter(Boolean).join(' ');urls.push(...mineUrls);
-    }else{draft={rows:got,note,photo:true};urls.forEach(u=>URL.revokeObjectURL(u));urls=mineUrls}
+    }else{draft={rows:got,note,photo:true,sec:r2((Date.now()-began)/1000)};urls.forEach(u=>URL.revokeObjectURL(u));urls=mineUrls}
     review();
   }catch(e){if(mine.signal.aborted||e?.code==='cancelled')return;fail(e)}
   finally{if(ctl===mine)clearInterval(tick)}
@@ -352,7 +369,7 @@ function review(openAt){
   const n=draft.rows.length,was=new Set([...$('cards').querySelectorAll('details[open]')].map(d=>+d.dataset.i)),keepOpen=view==='review';
   const top=$('main').scrollTop;if(view!=='review')show('review');else $('main').scrollTop=top;
   $('vt').textContent=draft.id?'تعديل الدرجات':draft.manual?'أدخل الدرجات':n===1?'راجع ثم اعتمد':`راجع درجات ${ar(n,'طالب','طالبين','طلاب','طالبًا')}`;
-  $('vn').hidden=!draft.note;$('vn').textContent=draft.note||'';
+  $('vs').textContent=draft.sec&&draft.photo?`قُرئت في ${draft.sec.toFixed(1)} ثانية`:'';$('vn').hidden=!draft.note;$('vn').textContent=draft.note||'';
   $('photos').hidden=!draft.photo||!urls.length;$('photos').classList.remove('z');
   if(!$('photos').hidden)$('photos').innerHTML=urls.map(u=>`<img src="${u}" alt="الصورة الأصلية، المسها للتكبير">`).join('');
   $('cards').innerHTML=draft.rows.map((r,i)=>cardH(r,i,n===1||i===openAt||(keepOpen?was.has(i):r.items.some(x=>x.u||over(x))))).join('');
