@@ -66,7 +66,7 @@ button{border:0;background:none;padding:0 14px;border-radius:10px}
 <div class="field"><div class="w">
 <div id="hero">
 <h1>صوّر ورقة الدرجات</h1>
-<p>ورقة طالب واحد أو كشف صف كامل. تُقرأ الدرجات وتُجمع، وما يحتاج نظرك يظهر مظللًا بالأصفر.</p>
+<p>تُقرأ الدرجات من الجدول وتُجمع، بالأرقام أو بالحروف. وما يحتاج نظرك يظهر مظللًا بالأصفر.</p>
 <svg id="paper" viewBox="0 0 360 280" role="img" aria-label="ورقة اختبار مثال: خمس درجات مجموعها 49.5 من 60">
 <g fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" class="skip"><path d="M4 34V12q0-8 8-8h22M326 4h22q8 0 8 8v22M356 246v22q0 8-8 8h-22M34 276H12q-8 0-8-8v-22"/></g>
 <g transform="rotate(-2.5 180 140)" font-family="'Readex Pro',Tahoma,sans-serif" font-size="13" fill="#2a2325" text-anchor="middle" direction="rtl">
@@ -162,7 +162,7 @@ button{border:0;background:none;padding:0 14px;border-radius:10px}
 </style>
 <section id="review" hidden>
 <div id="photos" hidden></div>
-<div class="w"><h2 id="vt"></h2><p class="low" id="vs" style="margin:0 0 8px"></p><p class="note" id="vn" hidden></p><div id="cards"></div></div>
+<div class="w"><h2 id="vt"></h2><p class="low" id="vs" style="margin:0 0 8px"></p><p class="note" id="vn" hidden></p><button class="line" id="merge" hidden>اجمعها كلها لطالب واحد</button><div id="cards"></div></div>
 </section>
 
 <style>
@@ -214,6 +214,9 @@ footer{background:var(--bg);border-top:1px solid var(--line);padding-block:8px c
 .bar{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;text-align:center}
 .b{display:grid;place-content:center;justify-items:center;border-radius:12px;font-size:14px;font-weight:500;padding:4px 8px}
 .b svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#seg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+#seg label{position:relative;cursor:pointer}#seg span{display:grid;text-align:center;border:1.5px solid var(--line);border-radius:12px;padding:5px 8px;font-size:13px;line-height:1.5;color:var(--mute)}#seg b{font-size:15px;color:var(--ink)}
+#seg input:checked+span{border-color:var(--act);background:var(--act);color:#fff}#seg input:checked+span b{color:#fff}#seg input:focus-visible+span{outline:3px solid var(--biro);outline-offset:2px}
 .cam{width:78px;height:78px;border-radius:50%;background:var(--act);color:#fff;box-shadow:inset 0 0 0 4px var(--act),inset 0 0 0 7px #fff;padding:0}
 .cam svg{width:32px;height:32px}
 .bar.two{grid-template-columns:auto 1fr;grid-auto-flow:column}
@@ -228,6 +231,10 @@ dialog label{display:block;font-size:14px;margin-bottom:12px}dialog input{displa
 #toast span{flex:1}#toast button{color:var(--bg);text-decoration:underline;font-weight:700}
 </style>
 <footer>
+<div class="w" id="seg" role="radiogroup" aria-label="ما الذي تصوّره؟">
+<label><input class="vh" type="radio" name="kind" id="kind-one" value="one"><span><b>طالب واحد</b>تُجمع كل الأرقام</span></label>
+<label><input class="vh" type="radio" name="kind" id="kind-list" value="list"><span><b>كشف صف</b>كل صف طالب</span></label>
+</div>
 <div class="w bar" id="barHome">
 <label class="b"><input class="vh" id="gal" type="file" accept="image/jpeg,image/png,image/webp" multiple><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m4 18 5.5-5.5 4 4L16 14l4.5 4.5"/></svg>من المعرض</label>
 <label class="b cam"><input class="vh" id="cam" type="file" accept="image/*" capture="environment"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5A1.5 1.5 0 0 1 4.500 7H7l1.600-2.500h6.800L17 7h2.500A1.500 1.500 0 0 1 21 8.500v9a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500z"/><circle cx="12" cy="13" r="3.600"/></svg><span class="vh">صوّر الدرجات</span></label>
