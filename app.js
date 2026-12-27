@@ -198,7 +198,9 @@ const nap=(ms,signal)=>new Promise((ok,no)=>{const t=setTimeout(ok,ms);signal?.a
 /* Tries the best model first. When it is missing, crowded, out of quota, silent or stuck, the next one gets the photo;
    after a silent or stuck one the request is also made lighter. */
 async function reach(job,signal,say,plain=0){ // plain: 0 full request, 1 without the answer's schema, 2 bare
-  let list=[...MODELS[cfg.svc]],asked=false,first=null,again=true,light=false;const tried=new Set;
+  // a model that just failed goes to the back of the queue for a while, so a pile of papers doesn't wait for it each time
+  const rest=LS.get('rest',{}),now=Date.now(),busy=m=>rest[m]>now?1:0;
+  let list=[...MODELS[cfg.svc]].sort((a,b)=>busy(a)-busy(b)),asked=false,first=null,again=true,light=false;const tried=new Set;
   for(;;){
     const m=list.find(x=>!tried.has(x));
     if(!m){
@@ -214,6 +216,7 @@ async function reach(job,signal,say,plain=0){ // plain: 0 full request, 1 withou
       if(!first||first.code==='model')first=e;
       if(e.code==='busy'&&again){again=false;await nap(1500,signal);continue}
       if(['slow','loop','invalid_json'].includes(e.code)){plain=Math.max(plain,1);light=true}
+      if(['busy','limit','slow'].includes(e.code)){rest[m]=Date.now()+(e.code==='limit'?30:10)*60000;LS.set('rest',rest)}
       tried.add(m);if(list.some(x=>!tried.has(x)))say?.('أجرّب نموذجًا آخر…');
     }
   }
@@ -303,7 +306,7 @@ function fail(e,note){
   $('shot').classList.add('off');$('again').hidden=code==='image_rejected';$('back').hidden=false;$('rcopy').hidden=false;
   $('barRead').hidden=true;$('barHome').hidden=appending;$('gear').hidden=false;
 }
-const VER='1.2';let tick=0,began=0,stage='',size=0;
+const VER='1.3';let tick=0,began=0,stage='',size=0;
 async function read(fs,add,ready){
   fs=[...fs];if(!fs.length)return;
   if(!hasKey()){settings(1);return}
