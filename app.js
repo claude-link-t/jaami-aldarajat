@@ -4,7 +4,7 @@ const $=i=>document.getElementById(i);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const r2=n=>Math.round(n*100)/100;
 const ar=(n,one,two,few,many)=>n===1?one:n===2?two:n>=3&&n<=10?n+' '+few:n+' '+many;
-const LS={get(k,d){try{return JSON.parse(localStorage.getItem('jd-'+k))??d}catch{return d}},set(k,v){try{localStorage.setItem('jd-'+k,JSON.stringify(v));return true}catch{return false}}};
+const LS={get(k,d){try{return JSON.parse(localStorage.getItem('jd-'+k))??d}catch{return d}},set(k,v){try{localStorage.setItem('jd-'+k,JSON.stringify(v))}catch{}},del(...k){try{k.forEach(x=>localStorage.removeItem('jd-'+x))}catch{}}};
 
 /* ---------- marks ---------- */
 const num=s=>{
@@ -25,33 +25,26 @@ const check=r=>{
   return o.map(([c,t])=>`<span class="${c}">${esc(t)}</span>`).join('');
 };
 
-/* ---------- store: everything stays on this device ---------- */
 const N=window.Native||null; // bridge of the Android app; absent in the web version
-let data=LS.get('data',{sheets:{},rows:{}}),cur=LS.get('cur',null);
-const all=k=>data[k];
-const sheets=()=>Object.entries(data.sheets).map(([id,s])=>({id,...s})).sort((a,b)=>b.at-a.at);
-const rows=()=>Object.entries(data.rows).map(([id,r])=>({id,...r})).filter(r=>r.sheet===cur).sort((a,b)=>a.at-b.at);
-const put=(k,id,v)=>{if(v===null)delete data[k][id];else data[k][id]=v;if(!LS.set('data',data))toast('تعذّر الحفظ: ذاكرة التطبيق ممتلئة. احفظ نسخة احتياطية ثم احذف كشوفًا قديمة.')};
-const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-function open(id){cur=id;LS.set('cur',id);home()}
-function where(){$('where').textContent='الكشوف محفوظة على هذا الهاتف. الصور لا تُحفظ.'}
 
 /* ---------- settings ---------- */
-const cfg=Object.assign({svc:'gemini',keys:{},crop:false,fast:false,list:false},LS.get('cfg',{}));
+const cfg=Object.assign({svc:'gemini',keys:{},crop:false,fast:false,list:false,digits:'west',frame:.46},LS.get('cfg',{}));
 const saveCfg=()=>LS.set('cfg',cfg);
 const hasKey=()=>!!cfg.keys[cfg.svc];
 const HOW={
   gemini:'<ol><li>افتح <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">صفحة المفاتيح في Google AI Studio</a> وسجّل الدخول بحساب Google.</li><li>أنشئ مفتاحًا (Create API key) وانسخه.</li><li>ألصقه هنا.</li></ol>',
   claude:'<ol><li>افتح <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">صفحة المفاتيح في Claude Console</a> وأنشئ حسابًا.</li><li>أضف رصيدًا، ثم أنشئ مفتاحًا (Create Key) وانسخه.</li><li>ألصقه هنا.</li></ol>'};
+let from='live';
 function settings(need){
-  show('set');$('crp').checked=cfg.crop;$('fst').checked=cfg.fast;$('svc-'+cfg.svc).checked=true;svcUI();
-  $('setneed').hidden=!need;
+  from=view==='live'?'live':'photo';show('set');$('crp').checked=cfg.crop;$('fst').checked=cfg.fast;$('svc-'+cfg.svc).checked=true;$('dg-'+cfg.digits).checked=true;svcUI();
+  $('setneed').hidden=!need;$('net').open=!!need||$('net').open;if(need)$('net').scrollIntoView();
 }
 function svcUI(){
   document.querySelectorAll('.opt').forEach(o=>o.classList.toggle('on',o.querySelector('input').checked));
   $('how').innerHTML=HOW[cfg.svc];$('key').value=cfg.keys[cfg.svc]||'';$('keymsg').textContent=hasKey()?'المفتاح محفوظ.':'';$('keymsg').className='';
 }
 document.querySelectorAll('[name=svc]').forEach(r=>r.onchange=()=>{keepKey();cfg.svc=r.value;saveCfg();svcUI()});
+document.querySelectorAll('[name=dg]').forEach(r=>r.onchange=()=>{cfg.digits=r.value;saveCfg();svcMark();Live.redo()});
 $('fst').onchange=e=>{cfg.fast=e.target.checked;saveCfg();svcMark()};
 $('crp').onchange=e=>{cfg.crop=e.target.checked;saveCfg();svcMark()};
 const svcMark=()=>document.querySelectorAll('.opt').forEach(o=>o.classList.toggle('on',o.querySelector('input').checked));
@@ -66,57 +59,24 @@ $('test').onclick=async()=>{
   catch(e){m.className='bad';m.textContent=(ERR[e?.code]||ERR.other)+(e?.status?` [${e.status}] `:' ')+(e?.msg||'')}
   $('test').disabled=false;
 };
-$('gear').onclick=()=>settings();$('sback').onclick=()=>{keepKey();if(draft)review();else{show('home');home()}};
-$('needkey').querySelector('button').onclick=()=>settings(1);
+$('gear').onclick=()=>settings();$('sback').onclick=()=>{keepKey();if(draft)review();else show(from==='live'?'live':'photo')};
 
-/* ---------- backup ---------- */
+/* ---------- files ---------- */
 const b64=blob=>new Promise((ok,no)=>{const f=new FileReader;f.onload=()=>ok(f.result.split(',')[1]);f.onerror=no;f.readAsDataURL(blob)});
 async function saveFile(blob,name){
   if(N){N.save(name,blob.type,await b64(blob));return}
   const a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);
 }
 window.nativeSaved=ok=>toast(ok?'حُفظ الملف':'لم يُحفظ الملف');
-$('bk').onclick=()=>saveFile(new Blob([JSON.stringify({app:'jaami-aldarajat',v:1,...data})],{type:'application/json'}),`نسخة جامع الدرجات ${stamp()}.json`);
-$('rs').onchange=async e=>{
-  const f=e.target.files[0];e.target.value='';if(!f)return;
-  try{
-    const j=JSON.parse(await f.text());if(j.app!=='jaami-aldarajat'||!j.sheets||!j.rows)throw 0;
-    const S={},R={};
-    for(const[id,s]of Object.entries(j.sheets))S[id]={name:String(s.name||'كشف').slice(0,120),at:+s.at||0};
-    for(const[id,r]of Object.entries(j.rows))if(S[r.sheet])R[id]={sheet:r.sheet,name:String(r.name||'').slice(0,120),at:+r.at||0,written:r.written==null?null:num(r.written),items:(r.items||[]).map(x=>({t:String(x.t||'').slice(0,40),max:x.max==null?null:num(x.max),v:x.v==null?null:num(x.v)}))};
-    data={sheets:{...data.sheets,...S},rows:{...data.rows,...R}};LS.set('data',data);
-    if(!data.sheets[cur])cur=sheets()[0]?.id??null;LS.set('cur',cur);
-    toast(`استُعيد ${ar(Object.keys(S).length,'كشف واحد','كشفان','كشوف','كشفًا')}`);
-  }catch{toast('هذا الملف ليس نسخة احتياطية من جامع الدرجات')}
-};
 
 /* ---------- views ---------- */
-let draft=null,view='home',files=[],urls=[],ctl=null,appending=false;
+let draft=null,view='',files=[],urls=[],ctl=null,appending=false;
 function show(v){
-  view=v;$('home').hidden=v!=='home';$('reading').hidden=v!=='read';$('review').hidden=v!=='review';$('crop').hidden=v!=='crop';$('set').hidden=v!=='set';$('barCrop').hidden=v!=='crop';$('barSet').hidden=v!=='set';
-  $('barHome').hidden=$('seg').hidden=v!=='home';$('barRead').hidden=v!=='read';$('barRev').hidden=v!=='review';
-  $('sheet').style.visibility=v==='home'?'':'hidden';$('gear').hidden=v==='read'||v==='crop'||v==='set';$('main').scrollTop=0;
-}
-function home(){
-  const ss=sheets(),rs=rows();
-  $('sheet').innerHTML=(ss.length?ss.map(s=>`<option value="${esc(s.id)}"${s.id===cur?' selected':''}>${esc(s.name)}</option>`).join(''):'<option value="" selected>كشف جديد</option>')+(ss.length?'<option value="+">إضافة كشف جديد…</option>':'');
-  $('hero').hidden=rs.length>0;$('stats').hidden=$('tools').hidden=!rs.length;
-  $('tools').hidden=!rs.length&&!cur;
-  for(const i of['q','sort','copy'])$(i).hidden=!rs.length;
-  $('q').hidden=rs.length<8;$('xls').hidden=!rs.length;$('shr').hidden=!rs.length||!canShare;$('needkey').hidden=hasKey()||!$('inst').hidden;
-  if(rs.length){
-    const t=rs.map(total),b=Math.max(1,...rs.map(maxOf).filter(Boolean),...t),avg=r2(t.reduce((a,c)=>a+c,0)/t.length),same=new Set(rs.map(maxOf)).size===1&&maxOf(rs[0]);
-    $('stats').innerHTML=`<div class="big"><span>متوسط المجموع</span><b>${avg}</b>${same?`<span>من ${same}</span>`:''}</div>
-    <div class="strip" role="img" aria-label="توزيع المجاميع من 0 إلى ${b}">${t.map(v=>`<i style="inset-inline-start:${v/b*100}%"></i>`).join('')}<u style="inset-inline-start:${avg/b*100}%"></u></div><div class="ends"><span>0</span><span>${b}</span></div>
-    <div class="trio"><span>الطلاب<b>${rs.length}</b></span><span>الأعلى<b>${Math.max(...t)}</b></span><span>الأدنى<b>${Math.min(...t)}</b></span></div>`;
-  }
-  list();where();
-}
-function list(){
-  const q=$('q').hidden?'':$('q').value.trim(),s=$('sort').value;let rs=rows();const any=rs.length;
-  if(q)rs=rs.filter(r=>r.name.includes(q));
-  if(s==='new')rs.reverse();if(s==='name')rs.sort((a,b)=>a.name.localeCompare(b.name,'ar',{numeric:true}));if(s==='hi')rs.sort((a,b)=>total(b)-total(a));
-  $('list').innerHTML=rs.map(r=>`<button class="row" data-id="${esc(r.id)}"><span class="who"><b>${esc(r.name)}</b><span class="eq">${esc(eq(r))}</span></span>${totH(r)}</button>`).join('')||(any?'<p>لا يوجد طالب بهذا الاسم.</p>':'');
+  const was=view;view=v;
+  for(const[id,n]of[['live','live'],['photo','photo'],['reading','read'],['review','review'],['crop','crop'],['set','set']])$(id).hidden=v!==n;
+  for(const[id,n]of[['barLive','live'],['barPhoto','photo'],['seg','photo'],['barRead','read'],['barRev','review'],['barCrop','crop'],['barSet','set']])$(id).hidden=v!==n;
+  $('gear').hidden=!['live','photo'].includes(v);$('main').scrollTop=0;
+  if(v==='live')Live.enter();else if(was==='live')Live.leave();
 }
 
 /* ---------- reading a photo ---------- */
@@ -369,16 +329,16 @@ function fail(e,note=e?.note){
   $('rp').textContent=empty?(note||'')+' صوّر الورقة من الأعلى في إضاءة جيدة، بحيث يملأ جدول الدرجات الصورة.':ERR[code]||ERR.other;
   $('rd').textContent=['image_rejected'].includes(code)?'':`v${VER} · ${code||e?.name||'error'}${e?.status?' '+e.status:''}${e?.model?' · '+e.model:''} · ${Math.round((Date.now()-began)/1000)}s · ${size}KB · «${stage}»${e?.msg||e?.message?'\n'+(e.msg||e.message):''}`;
   $('shot').classList.add('off');$('again').hidden=code==='image_rejected';$('back').hidden=false;$('rcopy').hidden=false;
-  $('barRead').hidden=true;$('barHome').hidden=$('seg').hidden=appending;$('gear').hidden=false;
+  $('barRead').hidden=true;$('barPhoto').hidden=$('seg').hidden=appending;$('gear').hidden=false;
 }
-const VER='1.6';let tick=0,began=0,stage='',size=0;
+const VER='2.0';let tick=0,began=0,stage='',size=0;
 async function read(fs,add,ready){
   fs=[...fs];if(!fs.length)return;
   if(!hasKey()){settings(1);return}
   $('toast').hidden=true;
   if(fs.length>MOST){fs=fs.slice(0,MOST);toast(`تُقرأ أول ${MOST} صور فقط في المرة الواحدة`)}
   if(cfg.crop&&!ready){
-    try{const o=[];for(const f of fs){const c=await cropOne(f);if(!c){if(add&&draft)review();else{show('home');home()}return}o.push(c)}fs=o}
+    try{const o=[];for(const f of fs){const c=await cropOne(f);if(!c){if(add&&draft)review();else{show('photo')}return}o.push(c)}fs=o}
     catch(e){files=fs;appending=!!add;show('read');$('shot').hidden=true;fail(e);return}
   }
   files=fs;appending=!!add;show('read');
@@ -397,7 +357,7 @@ async function read(fs,add,ready){
       if(n)$('rt').textContent=m.length>1?`قُرئت درجات ${ar(m.length,'طالب','طالبين','طلاب','طالبًا')}…`:`قُرئت ${ar(n,'درجة واحدة','درجتان','درجات','درجة')}…`;
     });
     if(mine.signal.aborted)return;
-    const note=[said,lite?(cfg.fast?'قراءة سريعة. راجع الأرقام قبل الاعتماد.':'النموذج الأدق مشغول، فقُرئت الصورة بنموذج أخف. راجع كل الأرقام.'):''].filter(Boolean).join(' ');
+    const note=[said,lite?(cfg.fast?'قراءة سريعة. قارن الأرقام بالورقة.':'النموذج الأدق مشغول، فقُرئت الصورة بنموذج أخف. راجع كل الأرقام.'):''].filter(Boolean).join(' ');
     if(add&&draft){
       if(draft.rows.length===1&&got.length===1){const d=draft.rows[0];for(const x of got[0].items)d.items.push({...x,t:d.items.some(y=>y.t===x.t)?'س'+(d.items.length+1):x.t});d.written=got[0].written??d.written;d.name=d.name||got[0].name}
       else draft.rows.push(...got);
@@ -407,29 +367,27 @@ async function read(fs,add,ready){
   }catch(e){if(mine.signal.aborted||e?.code==='cancelled')return;fail(e)}
   finally{if(ctl===mine)clearInterval(tick)}
 }
-const goBack=()=>{if(appending&&draft)review();else{show('home');home()}};
+const goBack=()=>{if(appending&&draft)review();else{show('photo')}};
 
 /* ---------- review and edit ---------- */
-const keep=()=>LS.set('draft',draft);
 const cellH=(x,i,j)=>`<div class="c${x.u?' u':''}${over(x)?' o':''}"><button data-ed="${j}" aria-label="تعديل خانة ${esc(x.t)}"><span>${esc(x.t)}</span>${x.max!=null?`<small>من ${x.max}</small>`:''}</button><input class="pen v" id="v${i}-${j}" data-j="${j}" inputmode="decimal" autocomplete="off" value="${x.v??''}" placeholder="–" aria-label="درجة ${esc(x.t)}"></div>`;
 const cardH=(r,i,op)=>`<details class="st${r.items.some(x=>x.u||over(x))?' hl':''}" data-i="${i}"${op?' open':''}><summary><span class="who"><b>${esc(r.name||'طالب بلا اسم')}</b><span class="eq">${esc(eq(r))}</span></span>${totH(r)}</summary><div class="in"><p class="chk">${check(r)}</p><div class="marks">${r.items.map((x,j)=>cellH(x,i,j)).join('')}<button class="add"><b>+</b>خانة</button></div><label>اسم الطالب<input class="nm" id="n${i}" value="${esc(r.name)}" autocomplete="off" placeholder="اكتب الاسم أو اتركه فارغًا"></label><button class="rm">حذف الطالب</button></div></details>`;
 function review(openAt){
   const n=draft.rows.length,was=new Set([...$('cards').querySelectorAll('details[open]')].map(d=>+d.dataset.i)),keepOpen=view==='review';
   const top=$('main').scrollTop;if(view!=='review')show('review');else $('main').scrollTop=top;
-  $('vt').textContent=draft.id?'تعديل الدرجات':draft.manual?'أدخل الدرجات':n===1?'راجع ثم اعتمد':`راجع درجات ${ar(n,'طالب','طالبين','طلاب','طالبًا')}`;
+  $('vt').textContent=n===1?'قارن الأرقام بالورقة':`درجات ${ar(n,'طالب','طالبين','طلاب','طالبًا')}`;
   $('vs').textContent=draft.sec&&draft.photo?`قُرئت في ${draft.sec.toFixed(1)} ثانية`:'';$('vn').hidden=!draft.note;$('vn').textContent=draft.note||'';
   $('photos').hidden=!draft.photo||!urls.length;$('photos').classList.remove('z');
   if(!$('photos').hidden)$('photos').innerHTML=urls.map(u=>`<img src="${u}" alt="الصورة الأصلية، المسها للتكبير">`).join('');
   $('cards').innerHTML=draft.rows.map((r,i)=>cardH(r,i,n===1||i===openAt||(keepOpen?was.has(i):r.items.some(x=>x.u||over(x))))).join('');
-  $('ok').textContent=draft.id?'حفظ':n===1?'اعتماد':`اعتماد ${ar(n,'طالب','طالبين','طلاب','طالبًا')}`;
-  $('merge').hidden=n<2||!!draft.id;$('moreL').hidden=!draft.photo;keep();if(draft.photo)N?.clean();
+  $('many').hidden=n<2;$('moreL').hidden=!draft.photo;if(draft.photo)N?.clean();
 }
 function patch(d){
   const r=draft.rows[+d.dataset.i];
   d.querySelector('summary').innerHTML=`<span class="who"><b>${esc(r.name||'طالب بلا اسم')}</b><span class="eq">${esc(eq(r))}</span></span>${totH(r)}`;
   d.querySelector('.chk').innerHTML=check(r);d.classList.toggle('hl',r.items.some(x=>x.u||over(x)));
   d.querySelectorAll('.c').forEach((c,j)=>{c.classList.toggle('u',!!r.items[j].u);c.classList.toggle('o',over(r.items[j]))});
-  keep();
+  
 }
 $('cards').addEventListener('input',e=>{
   const d=e.target.closest('details'),r=draft.rows[+d.dataset.i];
@@ -443,7 +401,6 @@ $('cards').addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b)return;const i=+b.closest('details').dataset.i,r=draft.rows[i];
   if(b.classList.contains('add')){r.items.push({t:'س'+(r.items.length+1),max:null,v:null});review(i);$(`v${i}-${r.items.length-1}`).focus();return}
   if(b.classList.contains('rm')){
-    if(draft.id){const id=draft.id,old=all('rows')[id];put('rows',id,null);end();toast('حُذف الطالب',()=>{put('rows',id,old);home()});return}
     const old=draft;draft={...draft,rows:draft.rows.filter((_,k)=>k!==i)};
     if(!draft.rows.length)end();else{$('cards').innerHTML='';review()}
     toast('حُذف الطالب',()=>{draft=old;review()});return;
@@ -461,75 +418,179 @@ $('merge').onclick=()=>{
   toast('جُمعت كلها لطالب واحد',()=>{draft=old;$('cards').innerHTML='';review()});
 };
 $('photos').onclick=()=>$('photos').classList.toggle('z');
-function end(){draft=null;keep();urls.forEach(u=>URL.revokeObjectURL(u));urls=[];show('home');home()}
-$('ok').onclick=()=>{
-  if(!draft)return;
-  const clean=r=>r.items.map(({t,max,v})=>({t,max,v}));
-  if(draft.id){const o=all('rows')[draft.id],r=draft.rows[0];if(o)put('rows',draft.id,{...o,name:r.name.trim()||o.name,items:clean(r),written:r.written??null})}
-  else{
-    if(!cur||!all('sheets')[cur])addSheet();
-    const at=Date.now(),n=rows().length;
-    draft.rows.forEach((r,i)=>put('rows',newId(),{sheet:cur,name:r.name.trim()||'طالب '+(n+i+1),items:clean(r),written:r.written??null,at:at+i}));
-    toast(draft.rows.length===1?`أُضيف إلى الكشف، المجموع ${total(draft.rows[0])}`:`أُضيف ${ar(draft.rows.length,'طالب','طالبان','طلاب','طالبًا')} إلى الكشف`);
-  }
-  end();
-};
-$('cancel').onclick=()=>{const d=draft,u=urls;urls=[];draft=null;keep();show('home');home();if(!d.id)toast('أُلغيت المراجعة',()=>{draft=d;urls=u;review()})};
+function end(){draft=null;urls.forEach(u=>URL.revokeObjectURL(u));urls=[];$('cards').innerHTML=$('photos').innerHTML='';show('photo')}
+$('ok').onclick=end; // nothing is kept: the next photo starts from zero
+$('cancel').onclick=()=>{end();show('live')};
 
-/* ---------- sheets ---------- */
-const today=()=>{const d=new Date();return`كشف ${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}`};
-function addSheet(name){const id=newId();put('sheets',id,{name:name||today(),at:Date.now()});open(id)}
-$('sheet').onchange=async e=>{
-  if(e.target.value!=='+'){open(e.target.value);return}
-  const a=await ask('كشف جديد','لكل صف أو اختبار كشف مستقل.',[['n','اسم الكشف',today()]],'إنشاء');
-  if(a)addSheet(a.n.trim());else home();
-};
-$('ren').onclick=async()=>{const s=all('sheets')[cur];if(!s)return;const a=await ask('تسمية الكشف','',[['n','اسم الكشف',s.name]],'حفظ');if(a&&a.n.trim()){put('sheets',cur,{...s,name:a.n.trim()});home()}};
-$('del').onclick=async()=>{
-  const s=all('sheets')[cur],rs=rows();if(!s)return;
-  const a=await ask(`حذف «${s.name}»؟`,rs.length?`يُحذف معه ${ar(rs.length,'طالب واحد','طالبان','طلاب','طالبًا')} نهائيًا.`:'',[],'حذف نهائي');
-  if(!a)return;rs.forEach(r=>put('rows',r.id,null));put('sheets',cur,null);open(sheets()[0]?.id??null);
-};
-$('list').onclick=e=>{const b=e.target.closest('[data-id]');if(!b)return;const r=all('rows')[b.dataset.id];if(!r)return;draft={id:b.dataset.id,rows:[{name:r.name,written:r.written,items:r.items.map(x=>({...x}))}]};review()};
-$('q').oninput=list;$('sort').onchange=e=>{LS.set('sort',e.target.value);list()};
-$('man').onclick=()=>{const l=rows().slice(-1)[0];draft={manual:true,rows:[{name:'',written:null,items:l?l.items.map(x=>({t:x.t,max:x.max,v:null})):[1,2,3,4,5].map(n=>({t:'س'+n,max:null,v:null}))}]};review();$('n0').focus()};
-
-/* ---------- export ---------- */
+/* ---------- table of a class list, only when asked for ---------- */
 const stamp=()=>{const d=new Date();return`${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`};
 const XT='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-function table(){
-  const rs=rows(),heads=[],mx={},lines=rs.map(r=>{const seen={},o={};r.items.forEach(x=>{seen[x.t]=(seen[x.t]||0)+1;const k=seen[x.t]>1?`${x.t} (${seen[x.t]})`:x.t;if(!heads.includes(k))heads.push(k);mx[k]??=x.max;o[k]=x.v});return o});
+function table(rs){
+  const heads=[],mx={},lines=rs.map(r=>{const seen={},o={};r.items.forEach(x=>{seen[x.t]=(seen[x.t]||0)+1;const k=seen[x.t]>1?`${x.t} (${seen[x.t]})`:x.t;if(!heads.includes(k))heads.push(k);mx[k]??=x.max;o[k]=x.v});return o});
   return{rs,heads,top:['م','الاسم',...heads.map(h=>mx[h]!=null?`${h} / ${mx[h]}`:h),'المجموع'],body:rs.map((r,i)=>[i+1,r.name,...heads.map(h=>lines[i][h]??null),total(r)])};
 }
 $('copy').onclick=()=>{
-  const t=table(),x=[t.top,...t.body].map(l=>l.map(c=>String(c??'').replace(/[\t\n]/g,' ')).join('\t')).join('\n');
+  const t=table(draft.rows),x=[t.top,...t.body].map(l=>l.map(c=>String(c??'').replace(/[\t\n]/g,' ')).join('\t')).join('\n');
   if(N){N.copy(x);toast('نُسخ الجدول، ألصقه في Excel أو في رسالة');return}
   navigator.clipboard.writeText(x).then(()=>toast('نُسخ الجدول، ألصقه في Excel أو في رسالة'),()=>toast('لم يسمح المتصفح بالنسخ'));
 };
-function excel(){
-  const t=table(),X=window.XLSX,ws=X.utils.aoa_to_sheet([t.top,...t.body]),n=t.heads.length;
+function sheetOf(rs){
+  const t=table(rs),X=window.XLSX,ws=X.utils.aoa_to_sheet([t.top,...t.body]),n=t.heads.length;
   if(n)t.body.forEach((l,i)=>{ws[X.utils.encode_cell({r:i+1,c:n+2})]={t:'n',v:l[l.length-1],f:`SUM(C${i+2}:${X.utils.encode_col(n+1)}${i+2})`}});
   ws['!cols']=[{wch:5},{wch:30},...t.heads.map(()=>({wch:10})),{wch:11}];
-  const wb=X.utils.book_new();X.utils.book_append_sheet(wb,ws,'الدرجات');wb.Workbook={Views:[{RTL:true}]};
-  return{name:(all('sheets')[cur]?.name||'الدرجات').replace(/[\\/:*?"<>|]/g,'-')+'.xlsx',blob:new Blob([X.write(wb,{type:'array',bookType:'xlsx'})],{type:XT})};
+  return ws;
 }
-const canShare=!!N||(()=>{try{return!!navigator.canShare?.({files:[new File(['x'],'x.xlsx',{type:XT})]})}catch{return false}})();
-const guard=f=>async()=>{try{await f()}catch(e){if(e?.name!=='AbortError')toast('تعذّر تجهيز الملف. استخدم نسخ الجدول.')}};
-$('xls').onclick=guard(()=>{const x=excel();return saveFile(x.blob,x.name)});
-$('shr').onclick=guard(async()=>{const x=excel();if(N)N.share(x.name,XT,await b64(x.blob));else await navigator.share({files:[new File([x.blob],x.name,{type:XT})]})});
+let lib=null;const xlsx=()=>lib??=window.XLSX?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');s.src='xlsx.js';s.onload=ok;s.onerror=()=>{lib=null;no()};document.head.append(s)});
+async function excel(name,parts){ // parts: [[sheet name, students]]
+  await xlsx();const X=window.XLSX,wb=X.utils.book_new(),used=new Set;
+  for(const[n,rs]of parts){let k=String(n).replace(/[\\/:*?"<>|\[\]]/g,'-').slice(0,26)||'الدرجات',i=2,b=k;while(used.has(k))k=b+' '+i++;used.add(k);X.utils.book_append_sheet(wb,sheetOf(rs),k)}
+  wb.Workbook={Views:[{RTL:true}]};
+  await saveFile(new Blob([X.write(wb,{type:'array',bookType:'xlsx'})],{type:XT}),name+'.xlsx');
+}
+$('xls').onclick=()=>excel('درجات '+stamp(),[['الدرجات',draft.rows]]).catch(()=>toast('تعذّر تجهيز الملف. استخدم نسخ الجدول.'));
 
 /* ---------- dialog and toast ---------- */
 function ask(title,text,fields,ok,extra){
   return new Promise(res=>{
-    const d=$('dlg');let v=null;
-    d.innerHTML=`<form><h3>${esc(title)}</h3>${text?`<p>${esc(text)}</p>`:''}${fields.map(([k,l,val,m])=>`<label>${esc(l)}<input id="f-${k}" name="${k}" value="${esc(val)}" autocomplete="off"${m?` inputmode="${m}"`:''}></label>`).join('')}<div class="acts"><button class="go">${esc(ok)}</button>${extra?`<button type="button" class="alt" data-x="x" style="min-height:48px">${esc(extra)}</button>`:''}<button type="button" class="alt" data-x="" style="min-height:48px">إلغاء</button></div></form>`;
-    d.querySelector('form').onsubmit=e=>{e.preventDefault();v=Object.fromEntries(fields.map(([k])=>[k,$('f-'+k).value]));d.close()};
-    d.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{v=b.dataset.x||null;d.close()});
-    d.onclose=()=>res(v);d.showModal();
+    const d=$('dlg'),vals=()=>Object.fromEntries(fields.map(([k])=>[k,$('f-'+k).value]));let v=null;
+    d.innerHTML=`<form><h3>${esc(title)}</h3>${text?`<p>${esc(text)}</p>`:''}${fields.map(([k,l,val,m])=>`<label>${esc(l)}<input id="f-${k}" name="${k}" value="${esc(val)}" autocomplete="off"${m?` inputmode="${m}"`:''}></label>`).join('')}<div class="acts"><button class="go">${esc(ok)}</button>${(Array.isArray(extra)?extra:extra?[['x',extra]]:[]).map(([k,l])=>`<button type="button" class="alt" data-x="${k}" style="min-height:48px">${esc(l)}</button>`).join('')}<button type="button" class="alt" data-x="" style="min-height:48px">إلغاء</button></div></form>`;
+    d.querySelector('form').onsubmit=e=>{e.preventDefault();v=vals();d.close()};
+    d.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{const x=b.dataset.x;v=!x?null:Array.isArray(extra)?{...vals(),act:x}:x;d.close()});
+    d.onclose=()=>res(v);d.showModal();const f=d.querySelector('input');if(f){f.focus();f.select()}
   });
 }
 let tt;
 function toast(t,undo){const e=$('toast'),b=e.querySelector('button');e.querySelector('span').textContent=t;b.hidden=!undo;b.onclick=()=>{e.hidden=true;undo()};e.hidden=false;clearTimeout(tt);tt=setTimeout(()=>e.hidden=true,undo?8000:4000)}
+
+/* ---------- live adding: the camera picture is read on this phone and goes nowhere ---------- */
+const Live=(()=>{
+  const W=360,vid=$('vid'),still=$('still'),stg=$('stg'),frame=$('frame'),work=document.createElement('canvas'),snap=document.createElement('canvas');
+  let edge=[0,1e9],since=0,heldAt=0,stream=null,worker=null,ready=false,busy=false,seq=0,timer=0,hist=[],now=[],held=null,before='',wait=false,hintT='',starting=false,lock=null;
+  const say=t=>{if(t!==hintT){hintT=t;$('hint').textContent=t}};
+  const key=a=>a.map(i=>i.text).join('|');
+
+  function engine(){
+    if(worker)return;worker=new Worker('worker.js');
+    worker.onmessage=e=>{const r=e.data;if(r.ready){ready=true;next(0);return}if(r.failed){say('تعذّر تشغيل القارئ. أغلق التطبيق وافتحه.');return}busy=false;if(!held&&view==='live')take(r);next(40)};
+    worker.onerror=()=>say('تعذّر تشغيل القارئ. أغلق التطبيق وافتحه.');
+    fetch('digits.bin').then(r=>r.arrayBuffer()).then(b=>worker.postMessage({net:b},[b])).catch(()=>say('تعذّر تشغيل القارئ. أغلق التطبيق وافتحه.'));
+  }
+  async function start(){
+    if(stream||starting||held)return;
+    if(!navigator.mediaDevices?.getUserMedia){card('هذا المتصفح لا يتيح الكاميرا داخل التطبيق.');return}
+    starting=true;engine();
+    try{
+      stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+      if(view!=='live'||document.hidden){stop();starting=false;return}
+      vid.srcObject=stream;await vid.play().catch(()=>{});LS.set('cam',1);$('ask').hidden=true;frame.hidden=false;
+      const t=stream.getVideoTracks()[0];$('torch').hidden=!t.getCapabilities?.().torch;
+      t.onended=()=>{stop();card('توقفت الكاميرا.')};
+      navigator.wakeLock?.request('screen').then(l=>lock=l,()=>{});
+      hist=[];say('وجّه الإطار إلى عمود الدرجات');next(0);
+    }catch(e){
+      stream=null;
+      card(e?.name==='NotAllowedError'?'لم يُسمح باستخدام الكاميرا. اضغط الزر واختر «سماح». إن لم يظهر الطلب، فاسمح بالكاميرا لهذا التطبيق من إعدادات الهاتف.':e?.name==='NotFoundError'?'لم أجد كاميرا في هذا الجهاز.':'الكاميرا مشغولة بتطبيق آخر. أغلقه ثم حاول مرة أخرى.');
+    }
+    starting=false;
+  }
+  function stop(){clearTimeout(timer);stream?.getTracks().forEach(t=>{t.onended=null;t.stop()});stream=null;vid.srcObject=null;lock?.release?.().catch?.(()=>{});lock=null}
+  function card(t){$('ask').hidden=false;frame.hidden=true;$('askt').textContent=t;draw([])}
+  const next=ms=>{clearTimeout(timer);if(stream&&ready&&!held)timer=setTimeout(grab,ms)};
+
+  /* the frame on the screen -> the same part of the camera picture */
+  function box(){const s=stg.getBoundingClientRect(),f=frame.getBoundingClientRect();return{w:s.width,h:s.height,x:f.left-s.left,y:f.top-s.top,fw:f.width,fh:f.height}}
+  function grab(){
+    if(busy||held||!stream)return;const vw=vid.videoWidth,vh=vid.videoHeight;if(!vw||vid.readyState<2){next(120);return}
+    const b=box(),k=Math.max(b.w/vw,b.h/vh),ox=(b.w-vw*k)/2,oy=(b.h-vh*k)/2;
+    const e=b.fh*.13,y0=Math.max(oy,b.y-e),y1=Math.min(oy+vh*k,b.y+b.fh+e),z=W/b.fw;edge=[(b.y-y0)*z,(b.y+b.fh-y0)*z];
+    work.width=W;work.height=Math.min(1300,Math.round(z*(y1-y0)));
+    const g=work.getContext('2d',{willReadFrequently:true});g.drawImage(vid,(b.x-ox)/k,(y0-oy)/k,b.fw/k,(y1-y0)/k,0,0,work.width,work.height);
+    const d=Math.min(2,devicePixelRatio||1);snap.width=Math.round(b.w*d);snap.height=Math.round(b.h*d);snap.getContext('2d').drawImage(vid,ox*d,oy*d,vw*k*d,vh*k*d);
+    const im=g.getImageData(0,0,work.width,work.height);busy=true;
+    worker.postMessage({n:++seq,data:im.data,w:im.width,h:im.height,digits:cfg.digits},[im.data.buffer]);
+  }
+  /* several readings vote, so one shaky picture cannot decide a mark */
+  function vote(){
+    const last=hist.slice(-7),c={};for(const r of last)c[r.length]=(c[r.length]||0)+1;
+    const n=+Object.keys(c).sort((a,b)=>c[b]-c[a])[0]||0,same=last.filter(r=>r.length===n);if(!n)return{items:[],votes:0,all:last.length};
+    const items=[];
+    for(let i=0;i<n;i++){
+      const t={};for(const r of same){const q=t[r[i].text]??={text:r[i].text,v:r[i].v,n:0,p:0,sure:0,word:r[i].word};q.n++;q.p+=r[i].p||0;if(r[i].sure)q.sure++}
+      const [a]=Object.values(t).sort((x,y)=>y.n-x.n||y.p-x.p);
+      items.push({text:a.text,v:a.v,word:a.word,part:a.n/same.length,u:a.n/same.length<.7||a.sure/a.n<.6,box:same[same.length-1][i].box});
+    }
+    return{items,votes:same.length,all:last.length};
+  }
+  function take(r){
+    const mid=i=>i.box[1]+i.box[3]/2,out=r.items.some(i=>!i.bad&&i.box[3]>r.H*.45&&(mid(i)<edge[0]||mid(i)>edge[1]));
+    r.items=r.items.filter(i=>mid(i)>=edge[0]&&mid(i)<=edge[1]);
+    if(wait){ // after "next": hold on until the old paper has left the frame, unless it stays there on purpose
+      if(key(r.items)===before&&r.items.length&&Date.now()-since<2500){draw([]);say('ضع الورقة التالية');return}
+      if(++wait>3)wait=0;hist=[];
+    }
+    hist.push(r.items);if(hist.length>12)hist.shift();
+    const q=vote();now=q.items;draw(r.items);sums(now,true);$('big').disabled=!now.length;
+    if(out||(r.cut&&r.items.length)){say('توجد أرقام خارج الإطار، أبعد الهاتف قليلًا');return}
+    if(r.small){say('قرّب الهاتف من الورقة');return}
+    if(!r.items.length){say('وجّه الإطار إلى عمود الدرجات');return}
+    say('ثبّت يدك…');
+    const doubt=now.some(i=>i.u);
+    if(q.votes>=(doubt?6:4)&&q.votes/q.all>=(doubt?.8:.6)&&now.every(i=>i.part>=(doubt?.5:.7))&&key(r.items)===key(now))hold();
+  }
+  /* numbers beside the frame, level with the handwriting they come from */
+  function draw(items){
+    const b=box(),k=b.fw/W;
+    $('tags').innerHTML=items.map(i=>`<b class="${(i.u??!i.sure)?'u':''}" style="top:${(b.y+(i.box[1]+i.box[3]/2-edge[0])*k).toFixed(1)}px;left:${Math.max(2,b.x-8).toFixed(1)}px">${esc(i.word?'صفر':i.text)}</b>`).join('');
+  }
+  function sums(items,live){
+    const t=r2(items.reduce((a,i)=>a+(i.v||0),0));
+    $('ltot').textContent=items.length?t:'–';$('leq').textContent=items.map(i=>i.v??'–').join(' + ');
+    $('res').classList.toggle('held',!live);
+  }
+  function chips(){
+    if(!held){$('chips').innerHTML='<p>ضع عمود الدرجات وحده داخل الإطار. اسحب طرفي الإطار ليطابق عرض العمود.</p>';return}
+    $('chips').innerHTML=held.map((x,i)=>`<button data-i="${i}" class="pen${x.u?' u':''}" aria-label="تعديل الدرجة ${i+1}">${x.v??'–'}</button>`).join('')+'<button data-i="+" class="plus" aria-label="إضافة درجة">+</button>';
+    const u=held.filter(x=>x.u).length;say(u?ar(u,'راجع الرقم المظلل','راجع الرقمين المظللين','أرقام مظللة، راجعها','رقمًا مظللًا، راجعها'):held.length?'قارن الأرقام بالورقة':'أضف الدرجات بزر +');
+    sums(held,false);
+  }
+  function hold(items=now,photo=true){
+    clearTimeout(timer);heldAt=Date.now();held=items.map(i=>({v:i.v,u:!!i.u,text:i.text}));before=key(items);
+    if(photo&&snap.width){still.width=snap.width;still.height=snap.height;still.getContext('2d').drawImage(snap,0,0);still.hidden=false;draw(items)}
+    $('big').disabled=false;$('big').textContent='التالي';$('big').classList.add('go2');frame.classList.add('done');chips();if(photo)navigator.vibrate?.(40);
+  }
+  /* "next": nothing of the last paper is kept */
+  function clear(){
+    held=null;hist=[];now=[];wait=before?1:0;since=Date.now();still.hidden=true;still.width=still.height=1;$('tags').innerHTML='';chips();
+    frame.classList.remove('done');$('big').textContent='تثبيت القراءة';$('big').classList.remove('go2');$('big').disabled=true;sums([],true);say(stream?'ضع الورقة التالية':'');
+    if(stream)next(0);else start();
+  }
+  $('big').onclick=()=>{if(!held){if(now.length)hold()}else if(Date.now()-heldAt>450)clear()}; // a tap meant to fix the reading must not skip it
+  $('chips').onclick=async e=>{
+    const b=e.target.closest('button');if(!b||!held)return;const add=b.dataset.i==='+',i=add?held.length:+b.dataset.i,x=add?{v:null}:held[i],mine=held;
+    const a=await ask(add?'إضافة درجة':'تعديل الدرجة '+(i+1),'',[['v','الدرجة',x.v??'','decimal']],'حفظ',add?[['h','+ ½']]:[['h','+ ½'],['x','حذف']]);
+    if(!a||held!==mine)return;
+    if(a.act==='x')held.splice(i,1);
+    else{const v=num(a.v),w=a.act==='h'?r2((v??0)+.5):v;if(w==null){toast('اكتب رقمًا مثل 7 أو 7.5');return}held[i]={v:w,u:false,text:String(w)}}
+    chips();
+  };
+  $('mano').onclick=()=>{if(!held){hold([],false);before=''}$('chips').querySelector('.plus').click()};
+  $('camgo').onclick=start;
+  $('torch').onclick=()=>{const t=stream?.getVideoTracks()[0],on=!$('torch').classList.contains('on');t?.applyConstraints({advanced:[{torch:on}]}).then(()=>$('torch').classList.toggle('on',on),()=>{})};
+  /* the frame can be made as wide as the column */
+  chips();
+  const size=()=>{frame.style.width=(cfg.frame*100).toFixed(1)+'%'};size();
+  let g=null;
+  frame.addEventListener('pointerdown',e=>{const h=e.target.dataset?.s;if(!h||held)return;e.preventDefault();e.target.setPointerCapture(e.pointerId);g={s:+h,x:e.clientX,f:cfg.frame}});
+  frame.addEventListener('pointermove',e=>{if(!g)return;cfg.frame=Math.min(.9,Math.max(.22,g.f+g.s*2*(e.clientX-g.x)/stg.clientWidth));size();hist=[]});
+  for(const n of['pointerup','pointercancel'])frame.addEventListener(n,()=>{if(g){g=null;saveCfg()}});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else if(view==='live'&&!held&&LS.get('cam',0))start()});
+  addEventListener('pagehide',stop);
+  return{
+    enter(){if(held)return;if(stream)next(0);else if(LS.get('cam',0))start();else card('اسمح للتطبيق باستخدام الكاميرا. الصورة تُقرأ داخل هاتفك ولا تُرسل ولا تُحفظ.')},
+    leave(){if(!held)stop();else{stream?.getTracks().forEach(t=>t.stop());stream=null;vid.srcObject=null}},
+    idle:()=>!held,back(){if(held){clear();return true}return false},redo(){hist=[]}
+  };
+})();
 
 /* ---------- start ---------- */
 for(const i of['cam','gal','more'])$(i).addEventListener('click',e=>{if(!hasKey()){e.preventDefault();settings(1)}else e.target.value=''});
@@ -543,13 +604,15 @@ $('demo').onclick=()=>{
   im.onerror=()=>toast('تعذّر تجهيز الورقة المثال');im.src=u;
 };
 document.querySelectorAll('[name=kind]').forEach(x=>{x.checked=(x.value==='list')===cfg.list;x.onchange=()=>{cfg.list=x.value==='list';saveCfg()}});
-$('sort').value=LS.get('sort','in');$('ver').textContent=VER;
+$('ver').textContent=VER;
 /* back button of the Android app: true when the page handled it */
 window.appBack=()=>{
   if($('dlg').open){$('dlg').close();return true}
   if(view==='crop'){$('cno').click();return true}
   if(view==='read'){if($('barRead').hidden)goBack();else $('stop').click();return true}
-  if(view==='review'){$('cancel').click();return true}
+  if(view==='review'){$('ok').click();return true}
+  if(view==='photo'){show('live');return true}
+  if(view==='live')return Live.back();
   if(view==='set'){$('sback').click();return true}
   return false;
 };
@@ -558,16 +621,23 @@ const alone=matchMedia('(display-mode: standalone)').matches||navigator.standalo
 if(!N&&!alone){
   const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.maxTouchPoints>1&&/Macintosh/.test(navigator.userAgent),b=$('inst');
   if(ios){b.hidden=false;b.querySelector('button').hidden=true;b.querySelector('span').textContent='ثبّت التطبيق أولًا: في Safari اضغط «مشاركة» (قد تجدها داخل ••• )، ثم «إضافة إلى الشاشة الرئيسية»، وافتحه من أيقونته.'}
-  addEventListener('beforeinstallprompt',e=>{e.preventDefault();b.hidden=false;b.querySelector('span').textContent='ثبّت التطبيق على هاتفك ليفتح من أيقونته.';b.querySelector('button').onclick=()=>{e.prompt();b.hidden=true;home()};if(view==='home')home()});
-  addEventListener('appinstalled',()=>{b.hidden=true;home()});
+  addEventListener('beforeinstallprompt',e=>{e.preventDefault();b.hidden=false;b.querySelector('span').textContent='ثبّت التطبيق على هاتفك ليفتح من أيقونته.';b.querySelector('button').onclick=()=>{e.prompt();b.hidden=true}});
+  addEventListener('appinstalled',()=>b.hidden=true);
 }
 if(!N&&'serviceWorker'in navigator&&isSecureContext){
   const had=navigator.serviceWorker.controller;let once=false;
-  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!once&&view==='home'){once=true;location.reload()}});
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!once&&view==='live'&&Live.idle()){once=true;location.reload()}});
   navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
-navigator.storage?.persist?.().catch?.(()=>{});
-if(!cur||!data.sheets[cur])cur=sheets()[0]?.id??null;
-draft=LS.get('draft',null);
-if(draft?.rows?.length){draft.photo=false;review()}else{draft=null;home()}
+$('toPhoto').onclick=()=>show('photo');$('toLive').onclick=()=>show('live');
+/* earlier versions kept lists on the phone: this one doesn't, so offer them once and let the owner decide */
+{
+  const old=LS.get('data',null),kept=Object.values(old?.rows||{});LS.del('draft','sort','cur','out');
+  if(kept.length){
+    const b=$('old');b.hidden=false;b.querySelector('span').textContent=`لديك ${ar(kept.length,'نتيجة محفوظة','نتيجتان محفوظتان','نتائج محفوظة','نتيجة محفوظة')} من الإصدار السابق. التطبيق لم يعد يحفظ الدرجات.`;
+    $('oldx').onclick=()=>excel('كشوف محفوظة '+stamp(),Object.entries(old.sheets||{}).map(([id,s])=>[s.name,kept.filter(r=>r.sheet===id).sort((a,b)=>a.at-b.at)]).filter(p=>p[1].length)).catch(()=>toast('تعذّر تجهيز الملف'));
+    $('oldd').onclick=async()=>{if(await ask('حذف النتائج المحفوظة؟','لا يمكن استعادتها بعد الحذف. نزّل ملف Excel أولًا إن كنت تحتاج إليها.',[],'حذف نهائي')){LS.del('data');b.hidden=true;toast('حُذفت النتائج المحفوظة')}};
+  }else LS.del('data');
+}
+show('live');
 }

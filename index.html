@@ -3,13 +3,12 @@
 <head>
 <meta charset="utf-8">
 <title>جامع الدرجات</title>
-<meta name="description" content="صوّر ورقة الدرجات فتُقرأ وتُجمع مباشرة.">
+<meta name="description" content="وجّه الكاميرا إلى عمود الدرجات فيظهر المجموع فورًا. القراءة داخل الهاتف، دون إنترنت ودون حفظ.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://generativelanguage.googleapis.com https://api.anthropic.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self'; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' https://generativelanguage.googleapis.com https://api.anthropic.com">
 <meta name="theme-color" content="#9c141e">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="جامع الدرجات">
-<link rel="preconnect" href="https://generativelanguage.googleapis.com" crossorigin>
 <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icons/apple.png"><link rel="icon" href="icons/192.png">
 <style>
 @font-face{font-family:'Readex Pro';font-weight:400;font-display:swap;src:url(fonts/rp-arabic-400.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0897-08FF,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC}
@@ -43,11 +42,9 @@ button{border:0;background:none;padding:0 14px;border-radius:10px}
 .top{display:flex;align-items:center;gap:4px;min-height:48px;padding:calc(env(safe-area-inset-top,0px) + 4px) 16px 0 6px;background:var(--deep);color:#fff}
 #gear{padding:0;width:44px;color:#fff}#gear svg{width:24px;height:24px;display:block;margin:auto;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round}
 .top b{font-size:15px;white-space:nowrap}
-#sheet{margin-inline-start:auto;max-width:56%;border:0;border-radius:8px;background:transparent;color:#fff;font-size:14px;text-overflow:ellipsis;padding-inline:8px}
-#sheet option{color:#1d1718;background:#fff}
 #main{overflow-y:auto;overscroll-behavior:contain}
 </style>
-<header class="top"><b>جامع الدرجات</b><select id="sheet" aria-label="الكشف المفتوح"></select><button id="gear" aria-label="الإعدادات"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.800v3M12 18.200v3M2.800 12h3M18.200 12h3M5.500 5.500l2.100 2.100M16.400 16.400l2.100 2.100M18.500 5.500l-2.100 2.100M7.600 16.400l-2.100 2.100"/></svg></button></header>
+<header class="top"><b>جامع الدرجات</b><span style="flex:1"></span><button id="gear" aria-label="الإعدادات"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.800v3M12 18.200v3M2.800 12h3M18.200 12h3M5.500 5.500l2.100 2.100M16.400 16.400l2.100 2.100M18.500 5.500l-2.100 2.100M7.600 16.400l-2.100 2.100"/></svg></button></header>
 <main id="main">
 <style>
 .field{background:var(--field);color:#fff;padding-block:18px 22px}
@@ -56,17 +53,55 @@ button{border:0;background:none;padding:0 14px;border-radius:10px}
 #paper{display:block;width:100%;max-width:440px;height:auto;margin:12px auto 0}
 .ghost{display:block;margin:8px auto 0;border:1.5px solid #fff;color:#fff;font-weight:500}
 </style>
-<section id="home">
 <style>
-.ban{display:flex;align-items:center;gap:12px;background:var(--mark);color:#1d1718;padding:10px 16px;font-size:15px;line-height:1.5}
-.ban span{flex:1}.ban button{flex:none;background:#1d1718;color:#fff;font-weight:500}
+.ban{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--mark);color:#1d1718;padding:10px 16px;font-size:15px;line-height:1.5}
+.ban span{flex:1 1 200px}.ban button{flex:none;background:#1d1718;color:#fff;font-weight:500}.ban button.lt{background:none;color:#1d1718;border:1.5px solid #1d1718}
+#main:has(#live:not([hidden])){overflow:hidden}
+#live{height:100%;display:flex;flex-direction:column}
+#stg{position:relative;flex:1;min-height:180px;background:#0d0a0a;overflow:hidden;direction:ltr}
+#vid,#still{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#frame{position:absolute;top:50px;bottom:8px;left:50%;transform:translateX(-50%);box-shadow:0 0 0 2000px #0009;border-radius:6px}
+#frame::before{content:"";position:absolute;inset:-3px;border-radius:9px;border:3px solid #fff;transition:border-color .15s}
+#frame.done::before{border-color:var(--mark)}
+#frame i{position:absolute;top:0;bottom:0;width:44px;margin:0 -22px;touch-action:none;cursor:ew-resize}
+#frame i::after{content:"";position:absolute;left:19px;top:50%;width:6px;height:52px;margin-top:-26px;border-radius:3px;background:#fff}
+#frame.done i{display:none}
+#tags b{position:absolute;transform:translate(-100%,-50%);min-width:34px;text-align:center;background:#fff;color:#c4161c;border-radius:8px;padding:0 8px;font:600 21px/34px 'Playpen Sans Arabic',cursive;box-shadow:0 1px 5px #0007;direction:rtl}
+#tags b.u{background:var(--mark);color:#1d1718}
+#hint{position:absolute;left:50%;top:8px;transform:translateX(-50%);margin:0;background:#000b;color:#fff;border-radius:18px;padding:4px 16px;font-size:15px;font-weight:500;white-space:nowrap;direction:rtl;z-index:2}
+#hint:empty{display:none}
+#torch{position:absolute;right:12px;bottom:12px;width:46px;height:46px;border-radius:50%;background:#000a;color:#fff;padding:0;z-index:2}#torch.on{background:var(--mark);color:#1d1718}
+#torch svg{width:24px;height:24px;display:block;margin:auto;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+#ask{position:absolute;inset:0;z-index:3;display:grid;place-content:center;justify-items:center;gap:16px;padding:24px;background:var(--field);color:#fff;text-align:center;direction:rtl}
+#ask p{margin:0;max-width:34ch;font-size:17px}#ask button{background:#fff;color:var(--deep);font-weight:700;min-height:54px;padding-inline:28px;font-size:17px}
+#res{padding-block:10px 8px;background:var(--bg)}
+#res .ln{display:flex;align-items:center;gap:14px}
+#leq{flex:1;color:var(--mute);font-size:16px;overflow-wrap:anywhere;max-height:3.2em;overflow:auto}
+#ltot{flex:none;min-width:96px;text-align:center;font-size:46px;line-height:1;padding:16px 20px 8px;border:3px solid transparent;border-radius:48% 52% 55% 45%/58% 46% 54% 42%;transform:rotate(-2deg);opacity:.55}
+#res.held #ltot{border-color:var(--pen);opacity:1}
+#chips{display:flex;flex-wrap:wrap;align-content:flex-start;gap:8px;margin-top:10px;height:102px;overflow:auto}#chips p{margin:0;color:var(--mute);font-size:15px}
+#chips button{min-width:52px;min-height:46px;padding:4px 10px 0;border:1.5px solid var(--line);background:var(--soft);font-size:22px;line-height:1}
+#chips .u{background:var(--mark);color:#1d1718;border-color:var(--mark)}#chips .plus{color:var(--biro);padding-top:0;font-size:26px}
+@media (max-height:640px){#ltot{font-size:36px;padding:12px 16px 6px}#chips{height:50px}}
 </style>
-<div class="ban" id="needkey" hidden><span>بقيت خطوة واحدة: أضف مفتاح قراءة الصور.</span><button>إضافة</button></div>
+<section id="live">
 <div class="ban" id="inst" hidden><span></span><button>تثبيت</button></div>
+<div class="ban" id="old" hidden><span></span><button id="oldx">حفظ Excel</button><button class="lt" id="oldd">حذف</button></div>
+<div id="stg">
+<video id="vid" playsinline muted autoplay></video><canvas id="still" hidden></canvas>
+<div id="frame" hidden><i data-s="-1" style="left:0"></i><i data-s="1" style="left:100%"></i></div>
+<div id="tags" aria-hidden="true"></div>
+<p id="hint" role="status"></p>
+<button id="torch" hidden aria-label="إضاءة"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 5 13.500h6L10 22l9-12h-6z"/></svg></button>
+<div id="ask"><p id="askt"></p><button id="camgo">تشغيل الكاميرا</button></div>
+</div>
+<div id="res"><div class="w"><div class="ln"><span id="leq"></span><b class="pen" id="ltot" role="status" aria-label="المجموع">–</b></div><div id="chips"></div></div></div>
+</section>
+<section id="photo" hidden>
 <div class="field"><div class="w">
 <div id="hero">
-<h1>صوّر ورقة الدرجات</h1>
-<p>تُقرأ الدرجات من الجدول وتُجمع، بالأرقام أو بالحروف. وما يحتاج نظرك يظهر مظللًا بالأصفر.</p>
+<h1>قراءة بالصورة</h1>
+<p>للخط الصعب أو لكشف صف كامل. تُرسل الصورة إلى خدمة على الإنترنت بمفتاحك، ولا تُحفظ النتيجة.</p>
 <svg id="paper" viewBox="0 0 360 280" role="img" aria-label="ورقة اختبار مثال: خمس درجات مجموعها 49.5 من 60">
 <g fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" class="skip"><path d="M4 34V12q0-8 8-8h22M326 4h22q8 0 8 8v22M356 246v22q0 8-8 8h-22M34 276H12q-8 0-8-8v-22"/></g>
 <g transform="rotate(-2.5 180 140)" font-family="'Readex Pro',Tahoma,sans-serif" font-size="13" fill="#2a2325" text-anchor="middle" direction="rtl">
@@ -85,38 +120,7 @@ button{border:0;background:none;padding:0 14px;border-radius:10px}
 </g></svg>
 <button class="ghost" id="demo">جرّب بهذه الورقة المثال</button>
 </div>
-<style>
-#stats .big{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
-#stats .big b{font-size:60px;line-height:1.1;font-weight:700}
-.strip{position:relative;height:40px;margin:12px 8px 0;border-bottom:2px solid #fff}
-.strip i{position:absolute;bottom:6px;width:14px;height:14px;margin-inline-start:-7px;border-radius:50%;background:#fff;opacity:.72}
-.strip u{position:absolute;bottom:-2px;width:3px;height:40px;margin-inline-start:-1.5px;background:var(--mark)}
-.ends{display:flex;justify-content:space-between;font-size:13px;margin:4px 2px 0}
-.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
-.trio span{font-size:14px}.trio b{display:block;font-size:22px;line-height:1.3}
-</style>
-<div id="stats" hidden></div>
 </div></div>
-<style>
-.tools{display:flex;flex-wrap:wrap;gap:8px;padding-block:14px 6px}
-.tools button,.tools select,.tools input{border:1px solid var(--line);background:var(--soft);border-radius:10px;font-size:15px;padding-inline:12px;min-height:44px}
-.tools input{flex:1 1 160px;font-size:16px}
-.row{display:flex;align-items:center;gap:12px;width:100%;text-align:start;padding:12px 2px;border-radius:0;border-bottom:1px solid var(--line)}
-.who{flex:1;display:grid}.who b{font-weight:500;overflow-wrap:anywhere}.eq{color:var(--mute);font-size:14px;overflow-wrap:anywhere}
-.tot{flex:none;text-align:center;line-height:1.15}
-.tot b{display:block;font-size:25px;line-height:1;padding:11px 14px 5px;border:2.5px solid var(--pen);border-radius:48% 52% 55% 45%/58% 46% 54% 42%;transform:rotate(-3deg)}
-.tot small{color:var(--mute);font-size:13px}
-.low{color:var(--mute);font-size:14px;margin:14px 0 24px}
-</style>
-<div class="w">
-<div class="tools" id="tools" hidden>
-<input id="q" type="search" placeholder="ابحث باسم الطالب" aria-label="ابحث باسم الطالب">
-<select id="sort" aria-label="الترتيب"><option value="in">ترتيب الإدخال</option><option value="new">الأحدث أولًا</option><option value="name">حسب الاسم</option><option value="hi">الأعلى مجموعًا</option></select>
-<button id="xls">حفظ Excel</button><button id="shr" hidden>مشاركة Excel</button><button id="copy">نسخ الجدول</button><button id="ren">تسمية الكشف</button><button id="del">حذف الكشف</button>
-</div>
-<div id="list"></div>
-<p class="low" id="where" role="status"></p>
-</div>
 </section>
 
 <style>
@@ -131,12 +135,17 @@ button{border:0;background:none;padding:0 14px;border-radius:10px}
 </style>
 <section id="reading" class="w" hidden>
 <h2 id="rt" role="status"></h2><p id="rp"></p>
-<button class="line" id="again" hidden>حاول مرة أخرى</button><button class="line" id="back" hidden>العودة إلى الكشف</button><button class="line" id="rcopy" hidden style="margin-top:8px">نسخ تفاصيل الخطأ</button>
+<button class="line" id="again" hidden>حاول مرة أخرى</button><button class="line" id="back" hidden>رجوع</button><button class="line" id="rcopy" hidden style="margin-top:8px">نسخ تفاصيل الخطأ</button>
 <p id="rd" class="low" dir="ltr" style="white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0 0;user-select:text;-webkit-user-select:text"></p>
 <div class="shot" id="shot"><img id="shotimg" alt="الصورة التي تُقرأ"></div>
 </section>
 
 <style>
+.who{flex:1;display:grid}.who b{font-weight:500;overflow-wrap:anywhere}.eq{color:var(--mute);font-size:14px;overflow-wrap:anywhere}
+.tot{flex:none;text-align:center;line-height:1.15}
+.tot b{display:block;font-size:25px;line-height:1;padding:11px 14px 5px;border:2.5px solid var(--pen);border-radius:48% 52% 55% 45%/58% 46% 54% 42%;transform:rotate(-3deg)}
+.tot small{color:var(--mute);font-size:13px}.low{color:var(--mute);font-size:14px;margin:14px 0 24px}
+#many{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}#many .line{margin:0}
 #photos{position:sticky;top:0;z-index:2;display:flex;gap:4px;height:clamp(130px,29vh,320px);overflow:auto;background:#000}
 #photos img{flex:none;width:100%;height:100%;object-fit:contain;cursor:zoom-in}
 #photos.z{display:block}#photos.z img{display:block;width:230%;height:auto;max-width:none;cursor:zoom-out}
@@ -162,7 +171,7 @@ button{border:0;background:none;padding:0 14px;border-radius:10px}
 </style>
 <section id="review" hidden>
 <div id="photos" hidden></div>
-<div class="w"><h2 id="vt"></h2><p class="low" id="vs" style="margin:0 0 8px"></p><p class="note" id="vn" hidden></p><button class="line" id="merge" hidden>اجمعها كلها لطالب واحد</button><div id="cards"></div></div>
+<div class="w"><h2 id="vt"></h2><p class="low" id="vs" style="margin:0 0 8px"></p><p class="note" id="vn" hidden></p><div id="many" hidden><button class="line" id="merge">اجمعها كلها لطالب واحد</button><button class="line" id="copy">نسخ الجدول</button><button class="line" id="xls">حفظ Excel</button></div><div id="cards"></div></div>
 </section>
 
 <style>
@@ -180,6 +189,7 @@ button{border:0;background:none;padding:0 14px;border-radius:10px}
 #key{width:100%;min-height:50px;border:1px solid var(--mute);border-radius:10px;background:var(--soft);padding-inline:12px;font-size:16px;direction:ltr;text-align:left}
 #set .acts{margin-top:10px}#keymsg{min-height:26px;margin:8px 0 0}
 .good{color:var(--biro);font-weight:500}.bad{color:var(--pen);font-weight:500}
+#net{margin-top:22px;border-top:1px solid var(--line)}#net summary{cursor:pointer;padding:14px 0;font-weight:500;min-height:44px}
 </style>
 <section id="crop" class="w" hidden>
 <h2>حدّد جدول الدرجات</h2><p>اسحب الزوايا. ما هو خارج الإطار لا يُرسل، فيمكنك إبعاد الأسماء.</p>
@@ -189,7 +199,12 @@ button{border:0;background:none;padding:0 14px;border-radius:10px}
 <section id="set" class="w" hidden>
 <h2>الإعدادات</h2>
 <p class="note" id="setneed" hidden>أضف المفتاح مرة واحدة، ثم صوّر الدرجات مباشرة.</p>
-<h3>خدمة قراءة الصور</h3>
+<h3>الأرقام على أوراقك</h3>
+<label class="opt"><input type="radio" name="dg" id="dg-west" value="west"><span><b dir="ltr" style="text-align:right">1 2 3 4 5</b></span></label>
+<label class="opt"><input type="radio" name="dg" id="dg-arab" value="arab"><span><b dir="ltr" style="text-align:right">١ ٢ ٣ ٤ ٥</b></span></label>
+<p class="low" style="margin:6px 0 0">القراءة الفورية تتم داخل هاتفك: لا تُرسل صورة، ولا تُحفظ درجات، ولا تحتاج إلى إنترنت. أفضل نتيجة مع القلم الأحمر أو الأزرق.</p>
+<details id="net"><summary>القراءة بالصورة عبر الإنترنت (اختياري)</summary>
+<h3>الخدمة</h3>
 <label class="opt"><input type="radio" name="svc" id="svc-gemini" value="gemini"><span><b>Google Gemini</b><span>فيه باقة مجانية بحدود يومية. في الباقة المجانية قد تستخدم Google الصور لتحسين منتجاتها، فأبعد أسماء الطلاب عن الصورة.</span></span></label>
 <label class="opt"><input type="radio" name="svc" id="svc-claude" value="claude"><span><b>Claude</b><span>مدفوع حسب الاستخدام، برصيد منفصل عن اشتراك تطبيق Claude.</span></span></label>
 <div id="how"></div>
@@ -202,9 +217,7 @@ button{border:0;background:none;padding:0 14px;border-radius:10px}
 <label class="opt"><input type="checkbox" id="fst"><span><b>قراءة سريعة</b><span>تبدأ بنموذج أسرع وترسل صورة أصغر. تناسب الأرقام الواضحة والأوراق القليلة الدرجات. أوقفها للكشوف الطويلة والخط الصعب.</span></span></label>
 <h3>الخصوصية</h3>
 <label class="opt"><input type="checkbox" id="crp"><span><b>قص الصورة قبل إرسالها</b><span>تحدد جدول الدرجات فقط، وتبعد الأسماء. القص يحسّن القراءة أيضًا.</span></span></label>
-<h3>النسخة الاحتياطية</h3>
-<p style="margin:0 0 10px">الكشوف محفوظة على هذا الهاتف وحده. احفظ نسخة قبل تغيير الهاتف أو حذف التطبيق.</p>
-<div class="acts"><button class="alt" id="bk" style="min-height:48px">حفظ نسخة</button><label class="b alt" style="min-height:48px"><input class="vh" id="rs" type="file" accept="application/json,.json">استعادة نسخة</label></div>
+</details>
 <p class="low">جامع الدرجات <span id="ver"></span></p>
 </section>
 </main>
@@ -219,6 +232,7 @@ footer{background:var(--bg);border-top:1px solid var(--line);padding-block:8px c
 #seg input:checked+span{border-color:var(--act);background:var(--act);color:#fff}#seg input:checked+span b{color:#fff}#seg input:focus-visible+span{outline:3px solid var(--biro);outline-offset:2px}
 .cam{width:78px;height:78px;border-radius:50%;background:var(--act);color:#fff;box-shadow:inset 0 0 0 4px var(--act),inset 0 0 0 7px #fff;padding:0}
 .cam svg{width:32px;height:32px}
+.bar.lv{grid-template-columns:74px 1fr 74px}.big{min-height:58px;border:2px solid var(--act);color:var(--ink);font-weight:700;font-size:18px}.big.go2{background:var(--act);color:#fff}.big:disabled{opacity:.45;border-color:var(--line)}
 .bar.two{grid-template-columns:auto 1fr;grid-auto-flow:column}
 .go{background:var(--act);color:#fff;font-weight:700;font-size:17px;min-height:54px}
 .alt{border:1.5px solid var(--line);min-height:54px}
@@ -231,27 +245,31 @@ dialog label{display:block;font-size:14px;margin-bottom:12px}dialog input{displa
 #toast span{flex:1}#toast button{color:var(--bg);text-decoration:underline;font-weight:700}
 </style>
 <footer>
-<div class="w" id="seg" role="radiogroup" aria-label="ما الذي تصوّره؟">
+<div class="w bar lv" id="barLive">
+<button class="b" id="toPhoto"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.500"/><circle cx="8.500" cy="9.500" r="1.600"/><path d="m4 18 5.500-5.500 4 4L16 14l4.500 4.500"/></svg>بالصورة</button>
+<button class="big" id="big" disabled>تثبيت القراءة</button>
+<button class="b" id="mano"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 1-4L16.500 4.500a2 2 0 0 1 3 3L8 19z"/><path d="m14.500 6.500 3 3"/></svg>يدوي</button>
+</div>
+<div class="w" id="seg" hidden role="radiogroup" aria-label="ما الذي تصوّره؟">
 <label><input class="vh" type="radio" name="kind" id="kind-one" value="one"><span><b>طالب واحد</b>تُجمع كل الأرقام</span></label>
 <label><input class="vh" type="radio" name="kind" id="kind-list" value="list"><span><b>كشف صف</b>كل صف طالب</span></label>
 </div>
-<div class="w bar" id="barHome">
+<div class="w bar" id="barPhoto" hidden>
 <label class="b"><input class="vh" id="gal" type="file" accept="image/jpeg,image/png,image/webp" multiple><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m4 18 5.5-5.5 4 4L16 14l4.5 4.5"/></svg>من المعرض</label>
 <label class="b cam"><input class="vh" id="cam" type="file" accept="image/*" capture="environment"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5A1.5 1.5 0 0 1 4.500 7H7l1.600-2.500h6.800L17 7h2.500A1.500 1.500 0 0 1 21 8.500v9a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500z"/><circle cx="12" cy="13" r="3.600"/></svg><span class="vh">صوّر الدرجات</span></label>
-<button class="b" id="man"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 1-4L16.500 4.500a2 2 0 0 1 3 3L8 19z"/><path d="m14.500 6.500 3 3"/></svg>إدخال يدوي</button>
+<button class="b" id="toLive"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 12h8M12 8v8"/></svg>القراءة الفورية</button>
 </div>
 <div class="w bar two" id="barCrop" hidden><button class="alt" id="cno">إلغاء</button><button class="go" id="cok">قراءة المحدد</button><button class="alt" id="call">الصورة كاملة</button></div>
 <div class="w" id="barSet" hidden><button class="go" id="sback" style="width:100%">تم</button></div>
 <div class="w" id="barRead" hidden><button class="alt" id="stop" style="width:100%">إيقاف القراءة</button></div>
 <div class="w bar two" id="barRev" hidden>
-<button class="alt" id="cancel">إلغاء</button><button class="go" id="ok">اعتماد</button>
+<button class="alt" id="cancel">إغلاق</button><button class="go" id="ok">التالي</button>
 <label class="b alt" id="moreL"><input class="vh" id="more" type="file" accept="image/*" capture="environment"><span>صفحة أخرى</span></label>
 </div>
 </footer>
 <div id="toast" role="status" hidden><span></span><button hidden>تراجع</button></div>
 <dialog id="dlg"></dialog>
 
-<script defer src="xlsx.js"></script>
 <script defer src="app.js"></script>
 </body>
 </html>

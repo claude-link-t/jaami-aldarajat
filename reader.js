@@ -1,0 +1,237 @@
+'use strict';
+/* Reads handwritten marks on the phone itself: no photo leaves the device.
+   Reader.read({data,width,height}, {digits:'west'|'arab'}) -> {ink, items:[{v, sure, box:[x,y,w,h], text}]}  top to bottom. */
+const Reader=(()=>{
+  let net=null;
+  const SURE=.9; // below this a number is shown in yellow
+
+  /* ---- the small network: three 3x3 convolutions with pooling, then two dense layers ---- */
+  function init(buf){ // header: JSON length (u32), JSON {layers:[{n,shape,scale}]}, then int8 weights
+    const dv=new DataView(buf),n=dv.getUint32(0,true),h=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,4,n)));let o=4+n;
+    net={};
+    for(const l of h.layers){
+      const size=l.shape.reduce((a,b)=>a*b,1),w=new Float32Array(size);
+      if(l.type==='i8'){const q=new Int8Array(buf,o,size),row=size/l.shape[0];for(let i=0;i<size;i++)w[i]=q[i]*l.scale[i/row|0];o+=size}
+      else{for(let i=0;i<size;i++)w[i]=dv.getFloat32(o+4*i,true);o+=4*size}
+      net[l.n]={w,shape:l.shape};
+    }
+  }
+  function conv(x,s,ci,k){ // same-size 3x3 convolution, ReLU, 2x2 max pooling
+    const{w,shape:[co]}=net['c'+k],b=net['b'+k].w,p=s+2,pad=new Float32Array(ci*p*p),full=new Float32Array(s*s),t=s>>1,out=new Float32Array(co*t*t);
+    for(let c=0;c<ci;c++)for(let y=0;y<s;y++)pad.set(x.subarray((c*s+y)*s,(c*s+y+1)*s),(c*p+y+1)*p+1);
+    for(let o=0;o<co;o++){
+      full.fill(b[o]);
+      for(let c=0;c<ci;c++){
+        const q=(o*ci+c)*9,a0=w[q],a1=w[q+1],a2=w[q+2],a3=w[q+3],a4=w[q+4],a5=w[q+5],a6=w[q+6],a7=w[q+7],a8=w[q+8],base=c*p*p;
+        for(let y=0;y<s;y++){
+          let i=base+y*p,j=i+p,l=j+p,f=y*s;
+          for(let e=f+s;f<e;f++,i++,j++,l++)full[f]+=a0*pad[i]+a1*pad[i+1]+a2*pad[i+2]+a3*pad[j]+a4*pad[j+1]+a5*pad[j+2]+a6*pad[l]+a7*pad[l+1]+a8*pad[l+2];
+        }
+      }
+      for(let y=0;y<t;y++)for(let v=0;v<t;v++){const i=(2*y*s)+2*v;out[(o*t+y)*t+v]=Math.max(0,full[i],full[i+1],full[i+s],full[i+s+1])}
+    }
+    return out;
+  }
+  function dense(x,k,relu){
+    const{w,shape:[n,m]}=net['f'+k],b=net['g'+k].w,o=new Float32Array(n);
+    for(let i=0;i<n;i++){let s=b[i];for(let j=0,q=i*m;j<m;j++)s+=w[q+j]*x[j];o[i]=relu&&s<0?0:s}
+    return o;
+  }
+  const SETS={west:[0,1,2,3,4,5,6,7,8,9,20,21],arab:[11,12,13,14,15,16,17,18,19,20,21]};
+  function classify(img,set){ // img: Float32Array 28*28, 0..1 -> {c, p, second}
+    let x=conv(img,28,1,1);x=conv(x,14,net.c1.shape[0],2);x=conv(x,7,net.c2.shape[0],3);
+    const z=dense(dense(x,1,true),2,false);let top=-1,sum=0,m=-Infinity;const K=SETS[set];
+    for(const c of K)m=Math.max(m,z[c]);
+    const p={};for(const c of K){p[c]=Math.exp(z[c]-m);sum+=p[c]}
+    let a=-1,b=-1;for(const c of K){p[c]/=sum;if(a<0||p[c]>p[a]){b=a;a=c}else if(b<0||p[c]>p[b])b=c}
+    return{c:a,p:p[a],c2:b,p2:p[b],all:p};
+  }
+
+  function turn(g,a,k){ // rotate by a and shear by k around the centre
+    const o=new Float32Array(784),c=Math.cos(a),s=Math.sin(a);
+    for(let y=0;y<28;y++)for(let x=0;x<28;x++){
+      const u=x-13.5+k*(y-13.5),v=y-13.5,p=c*u+s*v+13.5,q=-s*u+c*v+13.5,i=Math.floor(p),j=Math.floor(q);if(i<0||j<0||i>26||j>26)continue;
+      const f=p-i,e=q-j,t=j*28+i;o[y*28+x]=(g[t]*(1-f)+g[t+1]*f)*(1-e)+(g[t+28]*(1-f)+g[t+29]*f)*e;
+    }
+    return o;
+  }
+  function look(g,set){
+    const R=[classify(g,set),classify(turn(g,.12,0),set),classify(turn(g,-.1,.12),set)],all={};let a=-1,b=-1;
+    for(const c of SETS[set]){all[c]=(R[0].all[c]*2+R[1].all[c]+R[2].all[c])/4;if(a<0||all[c]>all[a]){b=a;a=c}else if(b<0||all[c]>all[b])b=c}
+    return{c:a,p:all[a],c2:b,p2:all[b],all,same:R.every(q=>q.c===a)};
+  }
+
+  /* ---- ink ---- */
+  function blur(src,w,h,r){ // box mean through an integral image
+    const I=new Float64Array((w+1)*(h+1)),o=new Float32Array(w*h);
+    for(let y=0;y<h;y++){let s=0;for(let x=0;x<w;x++){s+=src[y*w+x];I[(y+1)*(w+1)+x+1]=I[y*(w+1)+x+1]+s}}
+    for(let y=0;y<h;y++){const a=Math.max(0,y-r),b=Math.min(h,y+r+1);for(let x=0;x<w;x++){const c=Math.max(0,x-r),d=Math.min(w,x+r+1);o[y*w+x]=(I[b*(w+1)+d]-I[a*(w+1)+d]-I[b*(w+1)+c]+I[a*(w+1)+c])/((b-a)*(d-c))}}
+    return o;
+  }
+  /* paper brightness per channel: mean of the pixels that are not clearly darker than their surroundings */
+  function paper(ch,w,h){
+    const r=Math.max(12,Math.round(w/9)),m=blur(ch,w,h,r),n=new Float32Array(w*h),k=new Float32Array(w*h);
+    for(let i=0;i<n.length;i++){const ok=ch[i]>m[i]*.94;k[i]=ok?1:0;n[i]=ok?ch[i]:0}
+    const a=blur(n,w,h,r),b=blur(k,w,h,r),o=new Float32Array(w*h);for(let i=0;i<o.length;i++)o[i]=b[i]>.02?a[i]/b[i]:m[i];
+    return o;
+  }
+  function inks(im){
+    const{data:d,width:w,height:h}=im,n=w*h,R=new Float32Array(n),G=new Float32Array(n),B=new Float32Array(n);
+    for(let i=0;i<n;i++){R[i]=d[4*i];G[i]=d[4*i+1];B[i]=d[4*i+2]}
+    const pr=paper(R,w,h),pg=paper(G,w,h),pb=paper(B,w,h),red=new Float32Array(n),blue=new Float32Array(n),dark=new Float32Array(n);
+    for(let i=0;i<n;i++){
+      const r=Math.min(1.15,R[i]/(pr[i]+1)),g=Math.min(1.15,G[i]/(pg[i]+1)),b=Math.min(1.15,B[i]/(pb[i]+1));
+      red[i]=Math.max(0,r-Math.max(g,b));   // red pen: red stays, green and blue drop
+      blue[i]=Math.max(0,b-r);              // blue pen: blue stays, red drops
+      dark[i]=Math.max(0,1-Math.max(r,g,b)*.5-(r+g+b)/6);
+    }
+    return{red,blue,dark,w,h};
+  }
+  function level(a){ // strength of a pen: its strongest pixels, and how many there are
+    const H=new Uint32Array(256);for(let i=0;i<a.length;i++)H[Math.min(255,a[i]*255|0)]++;
+    let c=0,q=255;const want=Math.max(25,a.length*.0012);while(q>0&&c<want)c+=H[q--];return q/255;
+  }
+  /* ---- connected pieces ---- */
+  function pieces(a,w,h,lo,hi){
+    const id=new Int32Array(w*h),st=new Int32Array(w*h),out=[];let k=0;
+    for(let s=0;s<a.length;s++){
+      if(id[s]||a[s]<=lo)continue;k++;let n=0,x0=w,x1=0,y0=h,y1=0,area=0,max=0;st[n++]=s;id[s]=k;
+      while(n){const i=st[--n],x=i%w,y=(i-x)/w;area++;if(a[i]>max)max=a[i];if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+        for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const u=x+dx,v=y+dy;if(u<0||v<0||u>=w||v>=h)continue;const j=v*w+u;if(!id[j]&&a[j]>lo){id[j]=k;st[n++]=j}}}
+      if(max>hi)out.push({ids:[k],x0,x1,y0,y1,area});
+    }
+    return{id,list:out};
+  }
+  /* the printed table is one big connected piece: take its long straight runs away and see what writing is left */
+  function offTable(a,w,h,lo,hi){
+    const P=pieces(a,w,h,lo,hi),grid=new Set(P.list.filter(p=>p.x1-p.x0>w*.45||p.y1-p.y0>h*.4).map(p=>p.ids[0]));if(!grid.size)return a;
+    const o=Float32Array.from(a),on=i=>grid.has(P.id[i]),kill=new Uint8Array(w*h);
+    const run=(n,m,at,L)=>{for(let k=0;k<n;k++)for(let i=0;i<m;){if(!on(at(k,i))){i++;continue}let j=i;while(j<m&&on(at(k,j)))j++;if(j-i>=L)for(let q=i;q<j;q++)kill[at(k,q)]=1;i=j}};
+    run(h,w,(y,x)=>y*w+x,Math.round(w*.13));run(w,h,(x,y)=>y*w+x,Math.round(w*.21));
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;if(!on(i))continue;let k=0;for(let d=-3;d<=3&&!k;d++){const v=y+d,u=x+d;if(v>=0&&v<h&&kill[v*w+x]||u>=0&&u<w&&kill[y*w+u])k=1}if(k)o[i]=0}
+    return o;
+  }
+  const W=p=>p.x1-p.x0+1,Hh=p=>p.y1-p.y0+1;
+  const join=(p,q)=>({ids:[...p.ids,...q.ids],x0:Math.min(p.x0,q.x0),x1:Math.max(p.x1,q.x1),y0:Math.min(p.y0,q.y0),y1:Math.max(p.y1,q.y1),area:p.area+q.area,dot:p.dot||q.dot});
+
+  /* a group of pieces -> the 28x28 picture the network was trained on */
+  function shape(P,a,w,p,from=p.x0,to=p.x1){
+    const ids=new Set(p.ids);let x0=1e9,x1=-1,y0=1e9,y1=-1,peak=0;
+    for(let y=p.y0;y<=p.y1;y++)for(let x=from;x<=to;x++){const i=y*w+x;if(ids.has(P.id[i])){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;if(a[i]>peak)peak=a[i]}}
+    if(x1<0)return null;
+    const bw=x1-x0+1,bh=y1-y0+1,k=20/Math.max(bw,bh),nw=Math.max(1,Math.round(bw*k)),nh=Math.max(1,Math.round(bh*k)),s=new Float32Array(nw*nh);
+    const get=(x,y)=>{const i=y*w+x;return ids.has(P.id[i])?Math.min(1,a[i]/(peak*.8)):0};
+    for(let v=0;v<nh;v++)for(let u=0;u<nw;u++){ // area average (or bilinear when enlarging)
+      const ax=x0+u*bw/nw,bx=x0+(u+1)*bw/nw,ay=y0+v*bh/nh,by=y0+(v+1)*bh/nh;let t=0,z=0;
+      for(let y=Math.floor(ay);y<by-1e-6;y++)for(let x=Math.floor(ax);x<bx-1e-6;x++){const c=(Math.min(bx,x+1)-Math.max(ax,x))*(Math.min(by,y+1)-Math.max(ay,y));t+=c*get(Math.min(x,x1),Math.min(y,y1));z+=c}
+      s[v*nw+u]=t/z;
+    }
+    let t=0,cx=0,cy=0,m=0;for(let v=0;v<nh;v++)for(let u=0;u<nw;u++){const q=s[v*nw+u];t+=q;cx+=q*u;cy+=q*v;if(q>m)m=q}
+    const ox=Math.min(28-nw,Math.max(0,Math.round(13.5-cx/t))),oy=Math.min(28-nh,Math.max(0,Math.round(13.5-cy/t))),o=new Float32Array(784);
+    for(let v=0;v<nh;v++)for(let u=0;u<nw;u++)o[(v+oy)*28+u+ox]=s[v*nw+u]/m;
+    return o;
+  }
+
+  /* a long flat tail (as on some 2s) shrinks the digit itself: leave it out */
+  function tail(P,w,p){
+    const ids=new Set(p.ids),n=W(p),h=Hh(p);if(n<h*1.15)return p.x1;
+    let e=p.x1,mid=null;
+    for(let x=p.x1;x>p.x0+h*.55;x--){let a=-1,b=-1;for(let y=p.y0;y<=p.y1;y++)if(ids.has(P.id[y*w+x])){if(a<0)a=y;b=y}
+      if(a<0)continue;const c=(a+b)/2;if(b-a>h*.26||c<p.y0+h*.55||(mid!=null&&Math.abs(c-mid)>h*.22))break;mid??=c;e=x}
+    return p.x1-e>h*.3?Math.min(p.x1,e+Math.round(h*.14)):p.x1;
+  }
+  /* one digit, a word, or two digits written as one stroke */
+  function name(P,a,w,p,set){
+    const end=tail(P,w,p),g=shape(P,a,w,p,p.x0,end);if(!g)return null;
+    const r=look(g,set),ratio=(end-p.x0+1)/Hh(p);
+    if(r.c<20&&r.p>.55&&ratio<1.6)return[{d:r.c%10,p:r.same?r.p:r.p*.9,x0:p.x0,x1:p.x1}];
+    if(r.c===20&&ratio>.8)return[{word:0,p:r.p,x0:p.x0,x1:p.x1}];
+    if(ratio>.75){ // try to cut it in two where the ink is thinnest; such a reading always asks for a look
+      const ids=new Set(p.ids),n=W(p),col=new Float32Array(n);for(let x=0;x<n;x++)for(let y=p.y0;y<=p.y1;y++)if(ids.has(P.id[y*w+p.x0+x]))col[x]++;
+      let best=null;
+      for(let x=Math.round(n*.22);x<=n*.78;x+=Math.max(1,Math.round(n/40))){
+        if(col[x]>Hh(p)*.4)continue;const A=shape(P,a,w,p,p.x0,p.x0+x),B=shape(P,a,w,p,p.x0+x+1,p.x1);if(!A||!B)continue;
+        const q=classify(A,set),z=classify(B,set);if(q.c>=20||z.c>=20)continue;const s=Math.min(q.p,z.p);
+        if(!best||s>best.s)best={s,v:[{d:q.c%10,p:q.p,x0:p.x0,x1:p.x0+x},{d:z.c%10,p:z.p,x0:p.x0+x+1,x1:p.x1}]};
+      }
+      if(best&&best.s>.8)return best.v.map(v=>({...v,p:Math.min(v.p,.85)}));
+    }
+    if(r.c<20)return[{d:r.c%10,p:r.p*.6,x0:p.x0,x1:p.x1}];
+    let c=-1;for(const k of SETS[set])if(k<20&&(c<0||r.all[k]>r.all[c]))c=k; // neither a digit nor "zero": the best digit is only a guess
+    return[{bad:true,d:c%10,p:0,x0:p.x0,x1:p.x1}];
+  }
+
+  function read(im,{digits='west',debug}={}){
+    const{red,blue,dark,w,h}=inks(im),lr=level(red),lb=level(blue),ld=level(dark);
+    let a,ink;
+    if(lr>.16&&lr>=lb*.8){a=red;ink='red'}else if(lb>.13){a=blue;ink='blue'}else if(ld>.22){a=dark;ink='dark'}else return{ink:'none',items:[]};
+    const s=ink==='red'?lr:ink==='blue'?lb:ld,lo=s*(ink==='dark'?.34:.27),hi=s*.42;
+    if(ink==='dark')a=offTable(a,w,h,lo,hi);
+    const P=pieces(a,w,h,lo,hi);let L=P.list.filter(p=>p.area>=6);
+    // writing that runs out of the frame belongs to the neighbouring column
+    const side=p=>p.x0<=1||p.x1>=w-2,end=p=>p.y0<=1||p.y1>=h-2,cut=L.some(p=>end(p)&&!side(p)&&Hh(p)>h*.012);
+    L=L.filter(p=>!side(p)&&!end(p));
+    if(!L.length)return{ink,items:[]};
+    const tall=L.map(Hh).filter(v=>v>h*.02).sort((x,y)=>x-y),H=tall.length?tall[Math.floor(tall.length*.6)]:0;
+    if(H<9)return{ink,items:[],small:true};
+    L=L.filter(p=>Math.max(W(p),Hh(p))>H*.1&&p.area>H*H*.006);
+    // a dry pen leaves a stroke in bits, one under the other: put them back together
+    for(let again=true;again;){again=false;
+      for(let i=0;i<L.length&&!again;i++)for(let j=i+1;j<L.length;j++){const p=L[i],q=L[j];if(Math.min(Hh(p),Hh(q))>H*.34)continue;
+        const o=Math.min(p.x1,q.x1)-Math.max(p.x0,q.x0)+1,gap=Math.max(p.y0,q.y0)-Math.min(p.y1,q.y1);
+        if(o>=-H*.06&&gap<H*.2&&Math.max(p.y1,q.y1)-Math.min(p.y0,q.y0)<H*1.25&&Math.max(W(p),W(q))<H*.4){L[i]=join(p,q);L.splice(j,1);again=true;break}}
+    }
+    for(const p of L)p.dot=Math.max(W(p),Hh(p))<H*.34;
+    // pieces -> lines of writing: join what overlaps in height
+    const dots=L.filter(p=>p.dot);let lines=L.filter(p=>!p.dot).map(p=>({...p,parts:[p]}));
+    const same=(l,p)=>{const o=Math.min(l.y1,p.y1)-Math.max(l.y0,p.y0)+1,gap=Math.max(l.x0,p.x0)-Math.min(l.x1,p.x1),m=Math.min(Hh(l),Hh(p));
+      return(o>.45*m&&gap<H*1.6)||(o>-H*.22&&m<H*.45&&gap<H*.15)};
+    for(let again=true;again;){again=false;
+      for(let i=0;i<lines.length&&!again;i++)for(let j=i+1;j<lines.length;j++)if(same(lines[i],lines[j])){const p=lines[i],q=lines[j];lines[i]={...join(p,q),parts:[...p.parts,...q.parts]};lines.splice(j,1);again=true;break}
+    }
+    const items=[];
+    for(const l of lines.sort((x,y)=>(x.y0+x.y1)-(y.y0+y.y1))){
+      const D=dots.filter(d=>{const c=(d.y0+d.y1)/2;return c>l.y0-H*.35&&c<l.y1+H*.3&&d.x0>l.x0-H*.9&&d.x1<l.x1+H*.9});
+      for(const d of D)dots.splice(dots.indexOf(d),1);
+      // a short low stroke between two digits is a decimal comma
+      if(l.parts.length>1){const near=[...l.parts,...D];
+        const hh=Math.max(...l.parts.map(Hh)),top=Math.min(...l.parts.map(p=>p.y0));
+        l.parts=l.parts.filter(p=>{const c=(p.y0+p.y1)/2;if(Hh(p)<hh*.58&&W(p)<hh*.34&&c>top+hh*.6&&near.some(q=>q!==p&&q.x1<p.x0+2)&&near.some(q=>q!==p&&q.x0>p.x1-2)){D.push(p);return false}return true});
+      }
+      const y1=Math.max(...l.parts.map(p=>p.y1)),y0=Math.min(...l.parts.map(p=>p.y0));
+      // pieces that sit above each other are strokes of the same digit (the bar of a 5, an open 4)
+      let G=[];for(const p of l.parts.sort((x,y)=>x.x0-y.x0)){const q=G[G.length-1];
+        if(q){const o=Math.min(q.x1,p.x1)-Math.max(q.x0,p.x0)+1,m=Math.min(W(q),W(p));
+          if(o>.35*m||(Math.min(Hh(q),Hh(p))<H*.5&&p.x0-q.x1<H*.12)){G[G.length-1]=join(q,p);continue}}
+        G.push(p)}
+      let R=G.flatMap(p=>name(P,a,w,p,digits)||[]);
+      // the word صفر: wide, usually with a dot above it, and its pieces do not read as digits
+      const all=[...l.parts,...D].reduce(join),wide=W(all)/Hh(all)>1.05;
+      if(wide&&R.length&&Math.min(...R.map(q=>q.p))<.9){
+        const q=look(shape(P,a,w,all),digits),above=D.some(d=>(d.y0+d.y1)/2<y0+(y1-y0)*.22);
+        if((q.c===20&&q.p>.5)||(above&&digits==='west')){items.push({v:0,word:true,sure:false,p:q.p,box:[all.x0,all.y0,W(all),Hh(all)],text:'0'});continue}
+      }
+      if(!R.length)continue;
+      // a dot low between two digits is a decimal point; in Arabic numerals a dot at mid height is a zero
+      const T=[...R.map(r=>({...r,x:(r.x0+r.x1)/2})),...D.map(d=>({pt:true,x:(d.x0+d.x1)/2,y:((d.y0+d.y1)/2-y0)/(y1-y0+1),slim:W(d)<Hh(d)*.6}))].sort((x,y)=>x.x-y.x);
+      let text='',p=1,word=false,bad=false;
+      T.forEach((t,i)=>{
+        if(t.pt){
+          const L=text!=='',Q=T.slice(i+1).some(q=>q.d!=null);
+          if(digits==='arab'&&t.y<.72&&t.y>.15&&!(t.slim&&t.y>.6)){text+='0'}
+          else if(t.y>.5&&L&&Q&&!text.includes('.'))text+='.';
+          return;
+        }
+        if(t.word!=null){word=true;p=Math.min(p,t.p);return}
+        text+=t.d;p=Math.min(p,t.p);if(t.bad)bad=true;
+      });
+      if(word&&!text)text='0';if(!text)continue;
+      const v=parseFloat(text);if(!(v>=0))continue;
+      items.push({v,sure:!bad&&!word&&p>SURE&&v<=100&&!/^0\d/.test(text)&&D.length<2,p,bad,word,box:[l.x0,l.y0,W(l),Hh(l)],text});
+    }
+    if(debug)debug({a,P,w,h,ink,H,lines});
+    return{ink,items,H,cut};
+  }
+  return{init,read,classify,ready:()=>!!net};
+})();
+if(typeof module!=='undefined')module.exports=Reader;
