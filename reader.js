@@ -1,6 +1,6 @@
 'use strict';
 /* Reads handwritten marks on the phone itself: no photo leaves the device.
-   Reader.read({data,width,height}, {digits:'west'|'arab'}) -> {ink, items:[{v, sure, box:[x,y,w,h], text}]}  top to bottom. */
+   Reader.read({data,width,height}, {digits:'west'|'arab'}) -> {ink, items:[{v, sure, box:[x,y,w,h], text}]}  top to bottom, whole numbers only. */
 const Reader=(()=>{
   let net=null;
   const SURE=.9; // below this a number is shown in yellow
@@ -114,6 +114,52 @@ const Reader=(()=>{
   const W=p=>p.x1-p.x0+1,Hh=p=>p.y1-p.y0+1;
   const join=(p,q)=>({ids:[...p.ids,...q.ids],x0:Math.min(p.x0,q.x0),x1:Math.max(p.x1,q.x1),y0:Math.min(p.y0,q.y0),y1:Math.max(p.y1,q.y1),area:p.area+q.area,dot:p.dot||q.dot});
 
+  /* Lines drawn by hand between the numbers, in the same ink: find long, thin, nearly level strokes and take them away,
+     also where a digit stands on one. A stroke that belongs to a digit (the foot of a 2) starts at the digit, so it stays. */
+  function offRules(a,w,h,lo){
+    const o=Float32Array.from(a),rules=[];
+    const cols=()=>{const C=[];for(let x=0;x<w;x++){const R=[];for(let y=0;y<h;){if(o[y*w+x]<=lo){y++;continue}let e=y;while(e<h&&o[e*w+x]>lo)e++;R.push([y,e-1]);y=e}C.push(R)}return C};
+    let C=cols();
+    // pen width: the shorter of the two runs through each ink pixel, middle value
+    const N=[];for(let y=0;y<h;y++)for(let x=0;x<w;){if(o[y*w+x]<=lo){x++;continue}let e=x;while(e<w&&o[y*w+e]>lo)e++;const m=(x+e)>>1,v=C[m].find(q=>q[0]<=y&&q[1]>=y);N.push(Math.min(e-x,v?v[1]-v[0]+1:99));x=e}
+    if(N.length<20)return{a:o,rules,T:3};
+    N.sort((x,y)=>x-y);const T=Math.max(2,N[N.length>>1]),thin=T*2.4,least=w*.17,skip=new Set;
+    for(let turn=0;turn<40;turn++){
+      let best={n:0};
+      for(let k=-14;k<=14;k++){ // vote for level strokes, allowing a tilt
+        const m=k*.01,V=new Uint16Array(h+w),seen=new Int16Array(h+w).fill(-1),z=w*.15|0;
+        for(let x=0;x<w;x++)for(const[p,q]of C[x]){if(q-p+1>thin)continue;const c=Math.round((p+q)/2-m*x)+z;for(let d=-1;d<=1;d++)if(c+d>=0&&c+d<V.length&&seen[c+d]!==x){seen[c+d]=x;V[c+d]++}}
+        for(let c=0;c<V.length;c++)if(V[c]>best.n&&!skip.has(k+':'+c))best={n:V[c],k,m,c:c-z,id:k+':'+c};
+      }
+      if(best.n<least)break;
+      // follow it, bridging the places where a digit is in the way
+      const at=[];let y0=null;
+      for(let x=0;x<w;x++){const y=best.m*x+best.c;let g=null;for(const q of C[x]){if(q[0]-T*1.2>y||q[1]+T*1.2<y)continue;const thick=q[1]-q[0]+1>thin,d=Math.abs((q[0]+q[1])/2-y);if(!g||(!thick&&g.thick)||(thick===g.thick&&d<g.d))g={q,thick,d}}at.push(g)}
+      let xa=-1,xb=-1,s=-1,last=-1,len=0;
+      for(let x=0;x<=w;x++){const ok=x<w&&at[x];if(ok){if(s<0)s=x;last=x}if(s>=0&&(x===w||x-last>T*3)){if(last-s>len){len=last-s;xa=s;xb=last}s=-1}}
+      while(xa<xb&&at[xa]?.thick)xa++;while(xb>xa&&at[xb]?.thick)xb--;len=xb-xa+1;
+      let used=0;for(let x=xa;x<=xb;x++)if(at[x]&&!at[x].thick)used++;
+      if(len<least||used<len*.45){skip.add(best.id);for(let d=-2;d<=2;d++)skip.add(best.k+':'+(best.c+(w*.15|0)+d));continue}
+      // the line's own width: where the ink is wider, something else touches it (the foot of a 1, a second line)
+      const tl=[];for(let x=xa;x<=xb;x++)if(at[x]&&!at[x].thick)tl.push(at[x].q[1]-at[x].q[0]+1);tl.sort((x,y)=>x-y);const own1=tl[tl.length>>1]||T;
+      for(let x=xa;x<=xb;x++)if(at[x]&&at[x].q[1]-at[x].q[0]+1>Math.max(own1*1.5,own1+2))at[x].thick=true;
+      // the line without its digits
+      const cut=[],mid=x=>{let u=x,v=x;while(u>xa&&(!at[u]||at[u].thick))u--;while(v<xb&&(!at[v]||at[v].thick))v++;const f=i=>at[i]&&!at[i].thick?(at[i].q[0]+at[i].q[1])/2:best.m*i+best.c;return u===v?f(u):f(u)+(f(v)-f(u))*(x-u)/(v-u||1)};
+      for(let x=xa;x<=xb;x++){const g=at[x];if(!g)continue;let[p,q]=g.q;const y=mid(x);
+        if(g.thick){const up=y-p,dn=q-y;p=up>own1*1.1?Math.round(y-own1*.62):p;q=dn>own1*1.1?Math.round(y+own1*.62):q}
+        for(let v=p;v<=q;v++){const i=v*w+x;cut.push([i,o[i]]);o[i]=0}}
+      // whose stroke is it? a separator has nothing joined to it, or passes under a digit; a digit's own stroke has the digit at its end
+      const P=pieces(o,w,h,lo,lo),touch=new Map;
+      for(const[i]of cut)for(const d of[-w,w,-2*w,2*w]){const k=P.id[i+d];if(k){const x=i%w,t=touch.get(k);if(t){if(x<t[0])t[0]=x;if(x>t[1])t[1]=x}else touch.set(k,[x,x])}}
+      let own=false;const xm=(xa+xb)/2,twin=rules.some(u=>u.xa<xb&&u.xb>xa&&Math.abs(u.m*xm+u.c-best.m*xm-best.c)<T*3.2); // a line gone over twice
+      if(!twin)for(const p of P.list){const t=touch.get(p.ids[0]),n=p.y1-p.y0+1;if(!t||n<T*2.6)continue;
+        const both=xa<p.x0-n*.14&&xb>p.x1+n*.14,atEnd=t[0]-xa<n*.3||xb-t[1]<n*.3;if(!both&&atEnd&&len<n*3.8)own=true}
+      if(own){for(const[i,v]of cut)o[i]=v;for(let d=-3;d<=3;d++)for(let k=-14;k<=14;k++)skip.add(k+':'+(Math.round(best.c+(best.m-k*.01)*(xa+xb)/2)+(w*.15|0)+d));continue}
+      rules.push({m:best.m,c:best.c,xa,xb});C=cols();
+    }
+    return{a:o,rules,T};
+  }
+
   /* a group of pieces -> the 28x28 picture the network was trained on */
   function shape(P,a,w,p,from=p.x0,to=p.x1){
     const ids=new Set(p.ids);let x0=1e9,x1=-1,y0=1e9,y1=-1,peak=0;
@@ -167,7 +213,10 @@ const Reader=(()=>{
     if(lr>.16&&lr>=lb*.8){a=red;ink='red'}else if(lb>.13){a=blue;ink='blue'}else if(ld>.22){a=dark;ink='dark'}else return{ink:'none',items:[]};
     const s=ink==='red'?lr:ink==='blue'?lb:ld,lo=s*(ink==='dark'?.34:.27),hi=s*.42;
     if(ink==='dark')a=offTable(a,w,h,lo,hi);
-    const P=pieces(a,w,h,lo,hi);let L=P.list.filter(p=>p.area>=6);
+    const rule=offRules(a,w,h,lo);a=rule.a;
+    const P=pieces(a,w,h,lo,hi);let L=P.list.filter(p=>p.area>=6);const T=rule.T;
+    // crumbs of a removed line
+    if(rule.rules.length)L=L.filter(p=>!(Hh(p)<=T*2.4&&rule.rules.some(u=>{const x=(p.x0+p.x1)/2;return x>u.xa-T*3&&x<u.xb+T*3&&Math.abs((p.y0+p.y1)/2-(u.m*x+u.c))<T*3.2})));
     // writing that runs out of the frame belongs to the neighbouring column
     const side=p=>p.x0<=1||p.x1>=w-2,end=p=>p.y0<=1||p.y1>=h-2,cut=L.some(p=>end(p)&&!side(p)&&Hh(p)>h*.012);
     L=L.filter(p=>!side(p)&&!end(p));
@@ -193,11 +242,6 @@ const Reader=(()=>{
     for(const l of lines.sort((x,y)=>(x.y0+x.y1)-(y.y0+y.y1))){
       const D=dots.filter(d=>{const c=(d.y0+d.y1)/2;return c>l.y0-H*.35&&c<l.y1+H*.3&&d.x0>l.x0-H*.9&&d.x1<l.x1+H*.9});
       for(const d of D)dots.splice(dots.indexOf(d),1);
-      // a short low stroke between two digits is a decimal comma
-      if(l.parts.length>1){const near=[...l.parts,...D];
-        const hh=Math.max(...l.parts.map(Hh)),top=Math.min(...l.parts.map(p=>p.y0));
-        l.parts=l.parts.filter(p=>{const c=(p.y0+p.y1)/2;if(Hh(p)<hh*.58&&W(p)<hh*.34&&c>top+hh*.6&&near.some(q=>q!==p&&q.x1<p.x0+2)&&near.some(q=>q!==p&&q.x0>p.x1-2)){D.push(p);return false}return true});
-      }
       const y1=Math.max(...l.parts.map(p=>p.y1)),y0=Math.min(...l.parts.map(p=>p.y0));
       // pieces that sit above each other are strokes of the same digit (the bar of a 5, an open 4)
       let G=[];for(const p of l.parts.sort((x,y)=>x.x0-y.x0)){const q=G[G.length-1];
@@ -212,24 +256,19 @@ const Reader=(()=>{
         if((q.c===20&&q.p>.5)||(above&&digits==='west')){items.push({v:0,word:true,sure:false,p:q.p,box:[all.x0,all.y0,W(all),Hh(all)],text:'0'});continue}
       }
       if(!R.length)continue;
-      // a dot low between two digits is a decimal point; in Arabic numerals a dot at mid height is a zero
-      const T=[...R.map(r=>({...r,x:(r.x0+r.x1)/2})),...D.map(d=>({pt:true,x:(d.x0+d.x1)/2,y:((d.y0+d.y1)/2-y0)/(y1-y0+1),slim:W(d)<Hh(d)*.6}))].sort((x,y)=>x.x-y.x);
+      // marks are whole numbers, so a dot is never a decimal point; in Arabic numerals a dot at mid height is a zero
+      const Z=[...R.map(r=>({...r,x:(r.x0+r.x1)/2})),...D.map(d=>({pt:true,x:(d.x0+d.x1)/2,y:((d.y0+d.y1)/2-y0)/(y1-y0+1),slim:W(d)<Hh(d)*.6}))].sort((x,y)=>x.x-y.x);
       let text='',p=1,word=false,bad=false;
-      T.forEach((t,i)=>{
-        if(t.pt){
-          const L=text!=='',Q=T.slice(i+1).some(q=>q.d!=null);
-          if(digits==='arab'&&t.y<.72&&t.y>.15&&!(t.slim&&t.y>.6)){text+='0'}
-          else if(t.y>.5&&L&&Q&&!text.includes('.'))text+='.';
-          return;
-        }
+      Z.forEach(t=>{
+        if(t.pt){if(digits==='arab'&&text&&t.y<.8&&t.y>.15)text+='0';return}
         if(t.word!=null){word=true;p=Math.min(p,t.p);return}
         text+=t.d;p=Math.min(p,t.p);if(t.bad)bad=true;
       });
       if(word&&!text)text='0';if(!text)continue;
-      const v=parseFloat(text);if(!(v>=0))continue;
-      items.push({v,sure:!bad&&!word&&p>SURE&&v<=100&&!/^0\d/.test(text)&&D.length<2,p,bad,word,box:[l.x0,l.y0,W(l),Hh(l)],text});
+      const v=parseInt(text,10);if(!(v>=0))continue;
+      items.push({v,sure:!bad&&!word&&p>SURE&&v<=100&&!/^0\d/.test(text),p,bad,word,box:[l.x0,l.y0,W(l),Hh(l)],text});
     }
-    if(debug)debug({a,P,w,h,ink,H,lines});
+    if(debug)debug({a,P,w,h,ink,H,lines,rules:rule.rules,T});
     return{ink,items,H,cut};
   }
   return{init,read,classify,ready:()=>!!net};
