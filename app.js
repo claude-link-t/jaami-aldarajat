@@ -103,7 +103,7 @@ function home(){
   $('hero').hidden=rs.length>0;$('stats').hidden=$('tools').hidden=!rs.length;
   $('tools').hidden=!rs.length&&!cur;
   for(const i of['q','sort','copy'])$(i).hidden=!rs.length;
-  $('q').hidden=rs.length<8;$('xls').hidden=!rs.length;$('shr').hidden=!rs.length||!canShare;$('needkey').hidden=hasKey();
+  $('q').hidden=rs.length<8;$('xls').hidden=!rs.length;$('shr').hidden=!rs.length||!canShare;$('needkey').hidden=hasKey()||!$('inst').hidden;
   if(rs.length){
     const t=rs.map(total),b=Math.max(1,...rs.map(maxOf).filter(Boolean),...t),avg=r2(t.reduce((a,c)=>a+c,0)/t.length),same=new Set(rs.map(maxOf)).size===1&&maxOf(rs[0]);
     $('stats').innerHTML=`<div class="big"><span>متوسط المجموع</span><b>${avg}</b>${same?`<span>من ${same}</span>`:''}</div>
@@ -323,7 +323,7 @@ function fail(e,note){
   $('shot').classList.add('off');$('again').hidden=code==='image_rejected';$('back').hidden=false;$('rcopy').hidden=false;
   $('barRead').hidden=true;$('barHome').hidden=appending;$('gear').hidden=false;
 }
-const VER='1.4';let tick=0,began=0,stage='',size=0;
+const VER='1.5';let tick=0,began=0,stage='',size=0;
 async function read(fs,add,ready){
   fs=[...fs];if(!fs.length)return;
   if(!hasKey()){settings(1);return}
@@ -502,9 +502,9 @@ window.appBack=()=>{
 const alone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 if(!N&&!alone){
   const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.maxTouchPoints>1&&/Macintosh/.test(navigator.userAgent),b=$('inst');
-  if(ios){b.hidden=false;b.querySelector('button').hidden=true;b.querySelector('span').textContent='ثبّت التطبيق أولًا: في Safari اضغط زر المشاركة، ثم «إضافة إلى الشاشة الرئيسية»، وافتحه من أيقونته.'}
-  addEventListener('beforeinstallprompt',e=>{e.preventDefault();b.hidden=false;b.querySelector('span').textContent='ثبّت التطبيق على هاتفك ليفتح من أيقونته.';b.querySelector('button').onclick=()=>{e.prompt();b.hidden=true}});
-  addEventListener('appinstalled',()=>b.hidden=true);
+  if(ios){b.hidden=false;b.querySelector('button').hidden=true;b.querySelector('span').textContent='ثبّت التطبيق أولًا: في Safari اضغط «مشاركة» (قد تجدها داخل ••• )، ثم «إضافة إلى الشاشة الرئيسية»، وافتحه من أيقونته.'}
+  addEventListener('beforeinstallprompt',e=>{e.preventDefault();b.hidden=false;b.querySelector('span').textContent='ثبّت التطبيق على هاتفك ليفتح من أيقونته.';b.querySelector('button').onclick=()=>{e.prompt();b.hidden=true;home()};if(view==='home')home()});
+  addEventListener('appinstalled',()=>{b.hidden=true;home()});
 }
 if(!N&&'serviceWorker'in navigator&&isSecureContext){
   const had=navigator.serviceWorker.controller;let once=false;
