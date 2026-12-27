@@ -129,6 +129,7 @@ button{border:0;background:none;padding:0 14px;border-radius:10px}
 <section id="reading" class="w" hidden>
 <h2 id="rt" role="status"></h2><p id="rp"></p>
 <button class="line" id="again" hidden>حاول مرة أخرى</button><button class="line" id="back" hidden>العودة إلى الكشف</button>
+<p id="rd" class="low" dir="ltr" style="white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0 0;user-select:text;-webkit-user-select:text"></p>
 <div class="shot" id="shot"><img id="shotimg" alt="الصورة التي تُقرأ"></div>
 </section>
 
@@ -199,7 +200,7 @@ button{border:0;background:none;padding:0 14px;border-radius:10px}
 <h3>النسخة الاحتياطية</h3>
 <p style="margin:0 0 10px">الكشوف محفوظة على هذا الهاتف وحده. احفظ نسخة قبل تغيير الهاتف أو حذف التطبيق.</p>
 <div class="acts"><button class="alt" id="bk" style="min-height:48px">حفظ نسخة</button><label class="b alt" style="min-height:48px"><input class="vh" id="rs" type="file" accept="application/json,.json">استعادة نسخة</label></div>
-<p class="low">جامع الدرجات 1.0</p>
+<p class="low">جامع الدرجات <span id="ver"></span></p>
 </section>
 </main>
 

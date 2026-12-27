@@ -61,8 +61,8 @@ $('test').onclick=async()=>{
   keepKey();const m=$('keymsg');m.className='';
   if(!hasKey()){m.className='bad';m.textContent='ألصق المفتاح أولًا.';return}
   m.textContent='أجرّب المفتاح…';$('test').disabled=true;
-  try{await models();m.className='good';m.textContent='المفتاح يعمل. يمكنك تصوير الدرجات الآن.'}
-  catch(e){m.className='bad';m.textContent=e.code==='net'?ERR.net:e.code==='key'?ERR.key:(ERR[e.code]||ERR.other)+(e.msg?' ('+e.msg+')':'')}
+  try{const{res}=await reach([],'Reply with only this JSON: {"ok":true}',undefined,true);res.body?.cancel?.().catch?.(()=>{});m.className='good';m.textContent='المفتاح يعمل. يمكنك تصوير الدرجات الآن.'}
+  catch(e){m.className='bad';m.textContent=(ERR[e?.code]||ERR.other)+(e?.status?` [${e.status}] `:' ')+(e?.msg||'')}
   $('test').disabled=false;
 };
 $('gear').onclick=()=>settings();$('sback').onclick=()=>{keepKey();if(draft)review();else{show('home');home()}};
@@ -139,33 +139,51 @@ If no awarded marks are visible, return empty "cols" and "rows" and say why in "
 Reply with only this JSON shape:
 {"cols":[{"t":"س1","max":10},{"t":"س2","max":10}],"rows":[{"name":"...","m":[8,7.5],"u":[1],"total":15.5}],"note":""}`;
 /* ---------- the reading service, called straight from the phone with the user's own key ---------- */
-const MODELS={gemini:['gemini-3.8-flash','gemini-3.6-flash'],claude:['claude-sonnet-5-6']};
+const MODELS={gemini:['gemini-3.8-flash','gemini-3.6-flash','gemini-3.5-flash-lite'],claude:['claude-sonnet-5-6']};
 const G='https://generativelanguage.googleapis.com/v1beta/',C='https://api.anthropic.com/v1/';
 const head=()=>cfg.svc==='gemini'?{'x-goog-api-key':cfg.keys.gemini}:{'x-api-key':cfg.keys.claude,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'};
 async function call(url,opt){
-  let r;try{r=await fetch(url,opt)}catch(e){if(opt.signal?.aborted)throw{code:'cancelled'};throw{code:'net'}}
+  let r;try{r=await fetch(url,opt)}catch(e){if(opt.signal?.aborted)throw{code:'cancelled'};throw{code:'net',msg:String(e?.message||'')}}
   if(r.ok)return r;
   const t=await r.text().catch(()=>'');let msg='';try{const j=JSON.parse(t);msg=(Array.isArray(j)?j[0]:j)?.error?.message||''}catch{}
-  const s=r.status,code=/location is not supported/i.test(msg)?'region':/api[ _]?key|x-api-key|authenticat/i.test(msg)&&s<429||s===401||s===403?'key':/credit balance|billing/i.test(msg)?'credit':s===404?'model':s===429?'limit':s===413?'big':s>=500?'busy':'other';
-  throw{code,msg:msg.slice(0,160)};
+  const s=r.status,all=t.slice(0,4000);
+  const code=/location is not supported/i.test(all)?'region':/VERIFICATION_REQUIRED|verify your/i.test(all)?'verify':s===403&&/free[ _]tier/i.test(all)?'tier':/leaked/i.test(all)?'leaked':s===401||/API_KEY_INVALID|api key not valid|invalid x-api-key/i.test(all)?'key':s===402||/credit balance|billing/i.test(msg)&&s!==429?'credit':s===403?'denied':s===404?'model':s===429?'limit':s===413?'big':s>=500?'busy':'other';
+  throw{code,status:s,msg:msg.slice(0,300)};
 }
 async function models(){
   if(cfg.svc==='claude'){const j=await(await call(C+'models?limit=100',{headers:head()})).json();return(j.data||[]).map(m=>m.id).filter(m=>/sonnet/.test(m))}
   const j=await(await call(G+'models?pageSize=1000',{headers:head()})).json();
   return(j.models||[]).filter(m=>/^models\/gemini-[\d.]+-flash$/.test(m.name)&&(m.supportedGenerationMethods||['generateContent']).includes('generateContent')).map(m=>m.name.slice(7)).sort((a,b)=>parseFloat(b.slice(7))-parseFloat(a.slice(7)));
 }
-async function send(m,imgs,prompt,signal){
-  if(cfg.svc==='gemini')return call(`${G}models/${m}:streamGenerateContent?alt=sse`,{method:'POST',signal,headers:{...head(),'content-type':'application/json'},body:JSON.stringify({contents:[{role:'user',parts:[...imgs.map(d=>({inline_data:{mime_type:'image/jpeg',data:d}})),{text:prompt}]}],generationConfig:{responseMimeType:'application/json'}})});
+const T=(type,o)=>({type,...o}),NUL={nullable:true};
+const SCHEMA=T('OBJECT',{properties:{cols:T('ARRAY',{items:T('OBJECT',{properties:{t:T('STRING'),max:T('NUMBER',NUL)},required:['t']})}),rows:T('ARRAY',{items:T('OBJECT',{properties:{name:T('STRING'),m:T('ARRAY',{items:T('NUMBER',NUL)}),u:T('ARRAY',{items:T('INTEGER')}),total:T('NUMBER',NUL)},required:['name','m','u']})}),note:T('STRING')},required:['cols','rows','note']});
+async function send(m,imgs,prompt,signal,plain){
+  if(cfg.svc==='gemini')return call(`${G}models/${m}:streamGenerateContent?alt=sse`,{method:'POST',signal,headers:{...head(),'content-type':'application/json'},body:JSON.stringify({contents:[{role:'user',parts:[...imgs.map(d=>({inline_data:{mime_type:'image/jpeg',data:d}})),{text:prompt}]}],generationConfig:{responseMimeType:'application/json',...(plain?{}:{responseSchema:SCHEMA,thinkingConfig:{thinkingLevel:'low'}})}})});
   return call(C+'messages',{method:'POST',signal,headers:{...head(),'content-type':'application/json'},body:JSON.stringify({model:m,max_tokens:16000,stream:true,messages:[{role:'user',content:[...imgs.map(d=>({type:'image',source:{type:'base64',media_type:'image/jpeg',data:d}})),{type:'text',text:prompt}]}]})});
 }
-async function ask4marks(blobs,prompt,signal,onText){
-  const imgs=await Promise.all(blobs.map(b64)),tried=new Set;let list=[...MODELS[cfg.svc]],asked=false,res,last;
-  while(!res){
+const nap=(ms,signal)=>new Promise((ok,no)=>{const t=setTimeout(ok,ms);signal?.addEventListener('abort',()=>{clearTimeout(t);no({code:'cancelled'})})});
+/* tries the best model first; when it is missing, crowded or out of quota, the next one gets the same photo */
+async function reach(imgs,prompt,signal,plain){
+  let list=[...MODELS[cfg.svc]],asked=false,first=null,again=true;const tried=new Set;
+  for(;;){
     const m=list.find(x=>!tried.has(x));
-    if(!m){if(asked||last?.code!=='model')throw last;asked=true;list=await models();if(!list.some(x=>!tried.has(x)))throw last;continue}
-    tried.add(m);
-    try{res=await send(m,imgs,prompt,signal)}catch(e){if(e.code!=='model'&&e.code!=='busy')throw e;last=e}
+    if(!m){
+      if(asked||first?.code!=='model')throw first;
+      asked=true;list=await models();if(!list.some(x=>!tried.has(x)))throw first;continue;
+    }
+    try{return{res:await send(m,imgs,prompt,signal,plain),model:m}}
+    catch(e){
+      e.model=m;
+      if(e.code==='other'&&e.status===400&&!plain&&cfg.svc==='gemini'){plain=true;continue}
+      if(!['model','busy','limit'].includes(e.code))throw e;
+      if(!first||first.code==='model')first=e;
+      if(e.code==='busy'&&again){again=false;await nap(1500,signal);continue}
+      tried.add(m);
+    }
   }
+}
+async function ask4marks(blobs,prompt,signal,onText){
+  const imgs=await Promise.all(blobs.map(b64)),{res,model}=await reach(imgs,prompt,signal);
   const rd=res.body.getReader(),dec=new TextDecoder;let buf='',text='',stop='';
   try{
     for(;;){
@@ -173,22 +191,28 @@ async function ask4marks(blobs,prompt,signal,onText){
       const lines=buf.split(/\r?\n/);buf=lines.pop();
       for(const l of lines){
         if(!l.startsWith('data:'))continue;let j;try{j=JSON.parse(l.slice(5))}catch{continue}
-        if(j.error)throw{code:'busy',msg:String(j.error.message||'').slice(0,160)};
+        if(j.error)throw{code:'busy',status:j.error.code,model,msg:String(j.error.message||'').slice(0,300)};
         if(cfg.svc==='gemini'){const c=j.candidates?.[0];text+=(c?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||'').join('');stop=c?.finishReason||stop;if(j.promptFeedback?.blockReason)stop='SAFETY'}
         else{if(j.delta?.type==='text_delta')text+=j.delta.text;stop=j.delta?.stop_reason||stop}
       }
       if(text)onText(text);if(done)break;
     }
-  }catch(e){if(signal.aborted)throw{code:'cancelled'};throw e?.code&&typeof e.code==='string'?e:{code:'net'}}
+  }catch(e){if(signal.aborted)throw{code:'cancelled'};throw e?.code&&typeof e.code==='string'?e:{code:'net',model,msg:String(e?.message||'')}}
   const a=text.indexOf('{'),z=text.lastIndexOf('}');
-  try{return JSON.parse(text.slice(a,z+1))}catch{throw{code:/refusal|SAFETY|PROHIBITED|BLOCK/i.test(stop)?'refused':'invalid_json'}}
+  try{const j=JSON.parse(text.slice(a,z+1));j.lite=/lite/.test(model);j.model=model;return j}
+  catch{throw{code:/refusal|SAFETY|PROHIBITED|BLOCK/i.test(stop)?'refused':'invalid_json',model,msg:`${stop||'no finish reason'}, ${text.length} chars`}}
 }
 const ERR={
   key:'المفتاح غير صحيح أو غير مفعّل. افتح الإعدادات وألصق المفتاح من جديد.',
   limit:'وصلت إلى حد الاستخدام في الخدمة. انتظر دقيقة ثم حاول مرة أخرى. إن تكرر ذلك فقد انتهى الحد اليومي.',
+  verify:'تطلب Google توثيق حسابك قبل استخدام الباقة المجانية. افتح Google AI Studio من الإعدادات وأكمل التوثيق بهاتفك، ثم حاول مرة أخرى.',
+  tier:'الباقة المجانية غير متاحة لهذا المشروع في حساب Google. جرّب مفتاحًا من حساب Google آخر، أو استخدم خدمة Claude من الإعدادات.',
+  leaked:'أوقفت الخدمة هذا المفتاح لأنه انكشف. أنشئ مفتاحًا جديدًا وألصقه في الإعدادات.',
+  denied:'رفضت الخدمة الطلب من هذا الحساب. التفاصيل أدناه.',
   credit:'انتهى رصيد حسابك في الخدمة. أضف رصيدًا ثم حاول مرة أخرى.',
   net:'لا يوجد اتصال بالإنترنت أو انقطع أثناء القراءة. تحقق من الاتصال ثم حاول مرة أخرى.',
-  busy:'الخدمة مزدحمة الآن. حاول مرة أخرى بعد قليل.',
+  busy:'خدمة القراءة مزدحمة الآن. جرّبت أكثر من نموذج. حاول مرة أخرى بعد دقيقة.',
+  model:'نموذج القراءة غير متاح لهذا المفتاح.',
   region:'هذه الخدمة غير متاحة في بلدك. اختر الخدمة الأخرى من الإعدادات.',
   big:'الصور كبيرة جدًا. أرسل صورًا أقل في المرة الواحدة.',
   image_rejected:'تعذّر فتح هذه الصورة. صوّر الورقة من جديد أو اختر صورة JPG.',
@@ -241,12 +265,15 @@ const toRows=j=>{
   return(Array.isArray(j?.rows)?j.rows:[]).map(r=>{const u=new Set((r?.u||[]).map(Number)),m=Array.isArray(r?.m)?r.m:[];
     return{name:String(r?.name||'').trim().slice(0,120),written:num(r?.total),items:cols.map((c,i)=>{const v=num(m[i]);return{...c,v,u:u.has(i)||(m[i]!=null&&v==null)}})}}).filter(r=>r.items.length);
 };
-function fail(code,note){
-  $('rt').textContent=code==='empty'?'لم تُقرأ أي درجة':'لم تكتمل القراءة';
-  $('rp').textContent=code==='empty'?(note||'')+' صوّر الورقة من الأعلى في إضاءة جيدة، بحيث يملأ جدول الدرجات الصورة.':(ERR[code]||ERR.other)+(note&&['other','model','busy'].includes(code)?` (${note})`:'');
+function fail(e,note){
+  const code=e?.code,empty=code==='empty';clearInterval(tick);
+  $('rt').textContent=empty?'لم تُقرأ أي درجة':'لم تكتمل القراءة';
+  $('rp').textContent=empty?(note||'')+' صوّر الورقة من الأعلى في إضاءة جيدة، بحيث يملأ جدول الدرجات الصورة.':ERR[code]||ERR.other;
+  $('rd').textContent=['image_rejected'].includes(code)?'':`v${VER} · ${code||e?.name||'error'}${e?.status?' '+e.status:''}${e?.model?' · '+e.model:''} · ${Math.round((Date.now()-began)/1000)}s${e?.msg||e?.message?'\n'+(e.msg||e.message):''}`;
   $('shot').classList.add('off');$('again').hidden=code==='image_rejected';$('back').hidden=false;
   $('barRead').hidden=true;$('barHome').hidden=appending;$('gear').hidden=false;
 }
+const VER='1.1';let tick=0,began=0;
 async function read(fs,add,ready){
   fs=[...fs];if(!fs.length)return;
   if(!hasKey()){settings(1);return}
@@ -254,10 +281,11 @@ async function read(fs,add,ready){
   if(fs.length>MOST){fs=fs.slice(0,MOST);toast(`تُقرأ أول ${MOST} صور فقط في المرة الواحدة`)}
   if(cfg.crop&&!ready){
     try{const o=[];for(const f of fs){const c=await cropOne(f);if(!c){if(add&&draft)review();else{show('home');home()}return}o.push(c)}fs=o}
-    catch(e){files=fs;appending=!!add;show('read');$('shot').hidden=true;fail(e?.code);return}
+    catch(e){files=fs;appending=!!add;show('read');$('shot').hidden=true;fail(e);return}
   }
   files=fs;appending=!!add;show('read');
-  $('rt').textContent='أقرأ الدرجات…';$('rp').textContent='';
+  $('rt').textContent='أقرأ الدرجات…';$('rp').textContent=$('rd').textContent='';
+  clearInterval(tick);began=Date.now();tick=setInterval(()=>{const n=Math.round((Date.now()-began)/1000);if(n>4)$('rp').textContent=`مرّت ${ar(n,'ثانية','ثانيتان','ثوانٍ','ثانية')}. قد تصل القراءة إلى دقيقة.`},1000);
   $('again').hidden=$('back').hidden=true;$('shot').classList.remove('off');$('shot').hidden=true;
   ctl=new AbortController();const mine=ctl;
   try{
@@ -269,15 +297,16 @@ async function read(fs,add,ready){
       if(n)$('rt').textContent=m.length>1?`قُرئت درجات ${ar(m.length,'طالب','طالبين','طلاب','طالبًا')}…`:`قُرئت ${ar(n,'درجة واحدة','درجتان','درجات','درجة')}…`;
     });
     if(mine.signal.aborted)return;const got=toRows(j);
-    if(!got.length){fail('empty',String(j?.note||''));return}
-    const note=String(j?.note||'').slice(0,300);
+    if(!got.length){fail({code:'empty',model:j?.model,msg:`cols ${j?.cols?.length??'-'}, rows ${j?.rows?.length??'-'}`},String(j?.note||''));return}
+    const note=[String(j?.note||'').slice(0,300),j.lite?'النموذج الأدق مشغول، فقُرئت الصورة بنموذج أخف. راجع كل الأرقام.':''].filter(Boolean).join(' ');
     if(add&&draft){
       if(draft.rows.length===1&&got.length===1){const d=draft.rows[0];d.items.push(...got[0].items);d.written=got[0].written??d.written;d.name=d.name||got[0].name}
       else draft.rows.push(...got);
       draft.note=[draft.note,note].filter(Boolean).join(' ');urls.push(...mineUrls);
     }else{draft={rows:got,note,photo:true};urls.forEach(u=>URL.revokeObjectURL(u));urls=mineUrls}
     review();
-  }catch(e){if(mine.signal.aborted||e?.code==='cancelled')return;fail(e?.code,e?.msg)}
+  }catch(e){if(mine.signal.aborted||e?.code==='cancelled')return;fail(e)}
+  finally{if(ctl===mine)clearInterval(tick)}
 }
 const goBack=()=>{if(appending&&draft)review();else{show('home');home()}};
 
@@ -408,7 +437,7 @@ $('demo').onclick=()=>{
   im.onload=()=>{const c=document.createElement('canvas');c.width=1440;c.height=1120;const g=c.getContext('2d');g.fillStyle='#8b7a70';g.fillRect(0,0,1440,1120);g.drawImage(im,0,0,1440,1120);URL.revokeObjectURL(u);c.toBlob(b=>read([b]),'image/jpeg',.92)};
   im.onerror=()=>toast('تعذّر تجهيز الورقة المثال');im.src=u;
 };
-$('sort').value=LS.get('sort','in');
+$('sort').value=LS.get('sort','in');$('ver').textContent=VER;
 /* back button of the Android app: true when the page handled it */
 window.appBack=()=>{
   if($('dlg').open){$('dlg').close();return true}
@@ -426,7 +455,11 @@ if(!N&&!alone){
   addEventListener('beforeinstallprompt',e=>{e.preventDefault();b.hidden=false;b.querySelector('span').textContent='ثبّت التطبيق على هاتفك ليفتح من أيقونته.';b.querySelector('button').onclick=()=>{e.prompt();b.hidden=true}});
   addEventListener('appinstalled',()=>b.hidden=true);
 }
-if(!N&&'serviceWorker'in navigator&&isSecureContext)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(!N&&'serviceWorker'in navigator&&isSecureContext){
+  const had=navigator.serviceWorker.controller;let once=false;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!once&&view==='home'){once=true;location.reload()}});
+  navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
 navigator.storage?.persist?.().catch?.(()=>{});
 if(!cur||!data.sheets[cur])cur=sheets()[0]?.id??null;
 draft=LS.get('draft',null);
