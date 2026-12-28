@@ -3,7 +3,7 @@
    Reader.read({data,width,height}, {digits:'west'|'arab'}) -> {ink, items:[{v, sure, box:[x,y,w,h], text}]}  top to bottom, whole numbers only. */
 const Reader=(()=>{
   let net=null;
-  const SURE=.9; // below this a number is shown in yellow
+  const SURE=.86; // below this a number is shown in yellow
 
   /* ---- the small network: three 3x3 convolutions with pooling, then two dense layers ---- */
   function init(buf){ // header: JSON length (u32), JSON {layers:[{n,shape,scale}]}, then int8 weights
@@ -75,17 +75,28 @@ const Reader=(()=>{
     const a=blur(n,w,h,r),b=blur(k,w,h,r),o=new Float32Array(w*h);for(let i=0;i<o.length;i++)o[i]=b[i]>.02?a[i]/b[i]:m[i];
     return o;
   }
+  /* a finger on the sheet, or the desk beside it: large areas whose own colour is far warmer than the paper's */
+  function skin(R,G,B,pr,pg,pb,w,h){
+    const n=w*h,q=[];for(let i=0;i<n;i+=37)q.push(pr[i]/(pb[i]+1));q.sort((a,b)=>a-b);const k=q[q.length*.4|0],m=new Float32Array(n);let c=0;
+    for(let i=0;i<n;i++){const v=R[i]/(B[i]+1)/k;if(v>1.2&&v<3.2&&G[i]>B[i]*.92&&R[i]>45){m[i]=1;c++}} // a red pen has as little green as blue or less, skin has more
+    if(c<n*.004)return null;
+    const e=Math.round(w*.06),f=blur(m,w,h,e),core=new Float32Array(n);let z=0;for(let i=0;i<n;i++)if(f[i]>.82){core[i]=1;z++} // no pen is that broad
+    if(z<n*.0008)return null;
+    const g=blur(core,w,h,e+Math.round(w*.012)),o=new Uint8Array(n);for(let i=0;i<n;i++)o[i]=g[i]>.004?1:0;
+    return o;
+  }
   function inks(im){
     const{data:d,width:w,height:h}=im,n=w*h,R=new Float32Array(n),G=new Float32Array(n),B=new Float32Array(n);
     for(let i=0;i<n;i++){R[i]=d[4*i];G[i]=d[4*i+1];B[i]=d[4*i+2]}
-    const pr=paper(R,w,h),pg=paper(G,w,h),pb=paper(B,w,h),red=new Float32Array(n),blue=new Float32Array(n),dark=new Float32Array(n);
+    const pr=paper(R,w,h),pg=paper(G,w,h),pb=paper(B,w,h),away=skin(R,G,B,pr,pg,pb,w,h),red=new Float32Array(n),blue=new Float32Array(n),dark=new Float32Array(n);
     for(let i=0;i<n;i++){
+      if(away&&away[i])continue;
       const r=Math.min(1.15,R[i]/(pr[i]+1)),g=Math.min(1.15,G[i]/(pg[i]+1)),b=Math.min(1.15,B[i]/(pb[i]+1));
       red[i]=Math.max(0,r-Math.max(g,b));   // red pen: red stays, green and blue drop
       blue[i]=Math.max(0,b-r);              // blue pen: blue stays, red drops
       dark[i]=Math.max(0,1-Math.max(r,g,b)*.5-(r+g+b)/6);
     }
-    return{red,blue,dark,w,h};
+    return{red,blue,dark,w,h,pr,pb,away};
   }
   function level(a){ // strength of a pen: its strongest pixels, and how many there are
     const H=new Uint32Array(256);for(let i=0;i<a.length;i++)H[Math.min(255,a[i]*255|0)]++;
@@ -207,8 +218,47 @@ const Reader=(()=>{
     return[{bad:true,d:c%10,p:0,x0:p.x0,x1:p.x1}];
   }
 
+  /* The printed rows of the table. The student's total stands in the last row, which is taller than the others: it is not a mark. */
+  function hlines(dark,w,h){
+    const m=new Uint8Array(w*h),L=Math.max(18,w*.075|0),lo=Math.max(.2,level(dark)*.5);
+    for(let y=0;y<h;y++)for(let x=0;x<w;){if(dark[y*w+x]<=lo){x++;continue}let e=x,gap=0,q=x;while(e<w&&gap<3){if(dark[y*w+e]>lo){gap=0;q=e+1}else gap++;e++}if(q-x>=L)m.fill(1,y*w+x,y*w+q);x=e}
+    return m;
+  }
+  function row(m,w,h,b){ // the lines above and below a number, looked for on both sides of it
+    const[x,y,bw,bh]=b,at=[];
+    for(const[u,v]of[[Math.max(0,x-w*.2|0),x-3],[x+bw+3,Math.min(w,x+bw+w*.2|0)]]){
+      const n=v-u;if(n<w*.05)continue;const c=y+bh/2|0,R=[];
+      for(const d of[-1,1]){let hit=null;for(let j=c;j>=0&&j<h;j+=d){let k=0;for(const e of[-2,-1,0,1,2]){const z=(j+e);if(z<0||z>=h)continue;let t=0;for(let i=u;i<v;i++)t+=m[z*w+i];k=Math.max(k,t)}if(k>=n*.6){hit=j;break}}R.push(hit)}
+      at.push(R);
+    }
+    const f=i=>{const q=at.map(a=>a[i]).filter(v=>v!=null);return q.length?q.reduce((a,b)=>a+b,0)/q.length:null};
+    return[f(0),f(1)];
+  }
+  function reach(m,w,h,x,y){ // how much of the width a line covers, following its tilt: printed lines cross the frame, hand-drawn ones do not
+    let c=0;for(const d of[-1,1]){let q=y,miss=0;for(let u=x+(d>0?1:0);u>=0&&u<w;u+=d){let hit=0;for(const e of[0,-1,1,-2,2,-3,3]){const v=Math.round(q)+e;if(v>=0&&v<h&&m[v*w+u]){q+=e*.34;hit=1;break}}if(hit){c++;miss=0}else if(++miss>w*.12)break}}
+    return c/w;
+  }
+  function total(items,dark,w,h,drawn,under){ // under.ok: the row below the last mark is the total's
+    if(items.length<3)return-1;
+    if(!drawn){ // rows of a printed table are all alike, and only what stands below them may be a total
+      const m=hlines(dark,w,h),R=items.map(i=>row(m,w,h,i.box)),H=R.map(([a,b])=>a!=null&&b!=null?b-a:null),all=H.filter(v=>v!=null).sort((a,b)=>a-b);
+      const wide=R.map(([a],i)=>a==null?0:reach(m,w,h,Math.max(2,items[i].box[0]-8),Math.round(a))).sort((a,b)=>a-b);
+      if(all.length>=3&&all.length>=items.length*.6&&wide[wide.length>>1]>.78){
+        const mid=all[(all.length-1)>>1],tall=k=>R[k][0]!=null&&(R[k][1]!=null?R[k][1]-R[k][0]>mid*1.42:h-R[k][0]>mid*1.28); // a row whose lower line is not in sight has already outgrown the others
+        let i=items.length;while(i>0&&tall(i-1))i--;
+        const up=H.slice(0,i).filter(v=>v!=null);
+        const even=up.length>=i*.6&&up.filter(v=>v>mid*.75&&v<mid*1.3).length>=up.length*.8;
+        if(i<items.length&&items.length-i<=3&&i>=2&&even)return i;
+        const b=R[items.length-1][1];if(even&&b!=null){const x=items[items.length-1].box,c=[x[0],b+5,x[2],2],n=row(m,w,h,c)[1];if((n!=null?n-b>mid*1.42:h-b>mid*1.28))under.ok=true}
+      }
+    }
+    // no taller row: a last number of two digits that equals the sum of at least four others
+    const n=items.length-1,s=items.slice(0,n).reduce((a,i)=>a+i.v,0);
+    return n>=4&&items[n].v>=10&&items[n].v===s?n:-1;
+  }
+
   function read(im,{digits='west',debug}={}){
-    const{red,blue,dark,w,h}=inks(im),lr=level(red),lb=level(blue),ld=level(dark);
+    const{red,blue,dark,w,h,pr,pb,away}=inks(im),lr=level(red),lb=level(blue),ld=level(dark);
     let a,ink;
     if(lr>.16&&lr>=lb*.8){a=red;ink='red'}else if(lb>.13){a=blue;ink='blue'}else if(ld>.22){a=dark;ink='dark'}else return{ink:'none',items:[]};
     const s=ink==='red'?lr:ink==='blue'?lb:ld,lo=s*(ink==='dark'?.34:.27),hi=s*.42;
@@ -218,7 +268,7 @@ const Reader=(()=>{
     // crumbs of a removed line
     if(rule.rules.length)L=L.filter(p=>!(Hh(p)<=T*2.4&&rule.rules.some(u=>{const x=(p.x0+p.x1)/2;return x>u.xa-T*3&&x<u.xb+T*3&&Math.abs((p.y0+p.y1)/2-(u.m*x+u.c))<T*3.2})));
     // writing that runs out of the frame belongs to the neighbouring column
-    const side=p=>p.x0<=1||p.x1>=w-2,end=p=>p.y0<=1||p.y1>=h-2,cut=L.some(p=>end(p)&&!side(p)&&Hh(p)>h*.012);
+    const side=p=>p.x0<=1||p.x1>=w-2,end=p=>p.y0<=1||p.y1>=h-2,cuts=L.filter(p=>end(p)&&!side(p)&&Hh(p)>h*.012),cut=cuts.length>0,cutTop=cuts.some(p=>p.y0<=1);
     L=L.filter(p=>!side(p)&&!end(p));
     if(!L.length)return{ink,items:[]};
     const tall=L.map(Hh).filter(v=>v>h*.02).sort((x,y)=>x-y),H=tall.length?tall[Math.floor(tall.length*.6)]:0;
@@ -268,8 +318,12 @@ const Reader=(()=>{
       const v=parseInt(text,10);if(!(v>=0))continue;
       items.push({v,sure:!bad&&!word&&p>SURE&&v<=100&&!/^0\d/.test(text),p,bad,word,box:[l.x0,l.y0,W(l),Hh(l)],text});
     }
-    if(debug)debug({a,P,w,h,ink,H,lines,rules:rule.rules,T});
-    return{ink,items,H,cut};
+    // a finger or the desk is not paper: its colour is far from the colour behind the other numbers
+    const hue=i=>{const[x,y,bw,bh]=i.box,j=Math.min(h-1,y+bh/2|0)*w+Math.min(w-1,x+bw/2|0);return pr[j]/(pb[j]+1)},hs=items.map(hue).sort((x,y)=>x-y),h0=hs[(hs.length-1)>>1];
+    const good=items.filter(i=>hue(i)<h0*1.22);
+    const under={},t=total(good,dark,w,h,rule.rules.length>1,under),sum=t<0?null:good[t];
+    if(debug)debug({a,P,w,h,ink,H,lines,rules:rule.rules,T,away});
+    return{ink,items:t<0?good:good.slice(0,t),total:sum&&{v:sum.v,text:sum.text,sure:sum.sure,box:sum.box},H,cut:t<0&&!under.ok?cut:cutTop};
   }
   return{init,read,classify,ready:()=>!!net};
 })();

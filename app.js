@@ -331,7 +331,7 @@ function fail(e,note=e?.note){
   $('shot').classList.add('off');$('again').hidden=code==='image_rejected';$('back').hidden=false;$('rcopy').hidden=false;
   $('barRead').hidden=true;$('barPhoto').hidden=$('seg').hidden=appending;$('gear').hidden=false;
 }
-const VER='2.1';let tick=0,began=0,stage='',size=0;
+const VER='2.2';let tick=0,began=0,stage='',size=0;
 async function read(fs,add,ready){
   fs=[...fs];if(!fs.length)return;
   if(!hasKey()){settings(1);return}
@@ -465,7 +465,7 @@ function toast(t,undo){const e=$('toast'),b=e.querySelector('button');e.querySel
 /* ---------- live adding: the camera picture is read on this phone and goes nowhere ---------- */
 const Live=(()=>{
   const W=360,vid=$('vid'),still=$('still'),stg=$('stg'),frame=$('frame'),work=document.createElement('canvas'),snap=document.createElement('canvas');
-  let edge=[0,1e9],since=0,heldAt=0,stream=null,worker=null,ready=false,busy=false,seq=0,timer=0,hist=[],now=[],held=null,before='',wait=false,hintT='',starting=false,lock=null;
+  let zoom=1,tots=[],tot=null,edge=[0,1e9],since=0,heldAt=0,stream=null,worker=null,ready=false,busy=false,seq=0,timer=0,hist=[],now=[],held=null,before='',wait=false,hintT='',starting=false,lock=null;
   const say=t=>{if(t!==hintT){hintT=t;$('hint').textContent=t}};
   const key=a=>a.map(i=>i.text).join('|');
 
@@ -502,8 +502,8 @@ const Live=(()=>{
   function grab(){
     if(busy||held||!stream)return;const vw=vid.videoWidth,vh=vid.videoHeight;if(!vw||vid.readyState<2){next(120);return}
     const b=box(),k=Math.max(b.w/vw,b.h/vh),ox=(b.w-vw*k)/2,oy=(b.h-vh*k)/2;
-    const e=b.fh*.13,y0=Math.max(oy,b.y-e),y1=Math.min(oy+vh*k,b.y+b.fh+e),z=W/b.fw;edge=[(b.y-y0)*z,(b.y+b.fh-y0)*z];
-    work.width=W;work.height=Math.min(1300,Math.round(z*(y1-y0)));
+    const e=b.fh*.13,y0=Math.max(oy,b.y-e),y1=Math.min(oy+vh*k,b.y+b.fh+e),tall=y1-y0,z=Math.min(W/b.fw,1560/tall);zoom=z;edge=[(b.y-y0)*z,(b.y+b.fh-y0)*z];
+    work.width=Math.round(z*b.fw);work.height=Math.round(z*tall); // one scale for both sides: a squeezed picture spoils the digits
     const g=work.getContext('2d',{willReadFrequently:true});g.drawImage(vid,(b.x-ox)/k,(y0-oy)/k,b.fw/k,(y1-y0)/k,0,0,work.width,work.height);
     const d=Math.min(2,devicePixelRatio||1);snap.width=Math.round(b.w*d);snap.height=Math.round(b.h*d);snap.getContext('2d').drawImage(vid,ox*d,oy*d,vw*k*d,vh*k*d);
     const im=g.getImageData(0,0,work.width,work.height);busy=true;
@@ -521,15 +521,22 @@ const Live=(()=>{
     }
     return{items,votes:same.length,all:last.length};
   }
+  /* the total written on the paper is not a mark; it is only compared with the sum */
+  function voteTotal(){
+    const last=tots.slice(-7),all=last.filter(Boolean);if(all.length<last.length*.5||!all.length)return null;
+    const c={};for(const t of all)if(t.sure)c[t.v]=(c[t.v]||0)+1;const[v,n]=Object.entries(c).sort((a,b)=>b[1]-a[1])[0]||[];
+    return{v:n>=3&&n>=all.length*.6?+v:null,box:all[all.length-1].box};
+  }
+  const plus=a=>a.reduce((s,i)=>s+(i.v||0),0),agrees=a=>tot?.v!=null&&a.length>2&&plus(a)===tot.v;
   function take(r){
     const mid=i=>i.box[1]+i.box[3]/2,out=r.items.some(i=>!i.bad&&i.box[3]>r.H*.45&&(mid(i)<edge[0]||mid(i)>edge[1]));
     r.items=r.items.filter(i=>mid(i)>=edge[0]&&mid(i)<=edge[1]);
     if(wait){ // after "next": hold on until the old paper has left the frame, unless it stays there on purpose
       if(key(r.items)===before&&r.items.length&&Date.now()-since<2500){draw([]);say('ضع الورقة التالية');return}
-      if(++wait>3)wait=0;hist=[];
+      if(++wait>3)wait=0;hist=[];tots=[];
     }
-    hist.push(r.items);if(hist.length>12)hist.shift();
-    const q=vote();now=q.items;draw(r.items);sums(now,true);$('big').disabled=!now.length;
+    hist.push(r.items);tots.push(r.total||null);if(hist.length>12){hist.shift();tots.shift()}
+    const q=vote();now=q.items;tot=voteTotal();if(agrees(now))for(const i of now)i.u=false;draw(r.items,r.total);sums(now,true);$('big').disabled=!now.length;
     if(out||(r.cut&&r.items.length)){say('توجد أرقام خارج الإطار، أبعد الهاتف قليلًا');return}
     if(r.small){say('قرّب الهاتف من الورقة');return}
     if(!r.items.length){say('وجّه الإطار إلى عمود الدرجات');return}
@@ -539,35 +546,43 @@ const Live=(()=>{
     if(q.votes>=(doubt?6:4)&&q.votes/q.all>=(doubt?.8:.6)&&now.every(i=>i.part>=(doubt?.5:.7))&&key(r.items)===key(now))hold();
   }
   /* numbers beside the frame, level with the handwriting they come from */
-  function draw(items){
-    const b=box(),k=b.fw/W;
-    $('tags').innerHTML=items.map(i=>`<b class="${(i.u??!i.sure)?'u':''}" style="top:${(b.y+(i.box[1]+i.box[3]/2-edge[0])*k).toFixed(1)}px;left:${Math.max(2,b.x-8).toFixed(1)}px">${esc(i.word?'صفر':i.text)}</b>`).join('');
+  function draw(items,sum){
+    const b=box(),y=i=>b.y+(i.box[1]+i.box[3]/2-edge[0])/zoom,Y=items.map(y),L=Math.max(2,b.x-8).toFixed(1);
+    let gap=36;for(let i=1;i<Y.length;i++)gap=Math.min(gap,Y[i]-Y[i-1]);const h=Math.max(17,gap-2); // close rows get smaller tags, so none covers another
+    $('tags').style.setProperty('--t',h.toFixed(1)+'px');
+    $('tags').innerHTML=items.map((i,n)=>`<b data-i="${n}" class="${(i.u??!i.sure)?'u':''}" style="top:${Y[n].toFixed(1)}px;left:${L}px">${esc(i.word?'صفر':i.text)}</b>`).join('')
+      +(sum&&y(sum)<b.h-8?`<b class="t" style="top:${y(sum).toFixed(1)}px;left:${L}px">المجموع</b>`:'');
   }
   function sums(items,live){
     const t=r2(items.reduce((a,i)=>a+(i.v||0),0));
     $('ltot').textContent=items.length?t:'–';$('leq').textContent=items.map(i=>i.v??'–').join(' + ');
-    $('res').classList.toggle('held',!live);$('res').classList.toggle('doubt',items.some(i=>i.u));
+    $('res').classList.toggle('held',!live);$('res').classList.toggle('doubt',items.some(i=>i.u)||(!live&&tot?.v!=null&&!agrees(items)));
   }
   function chips(){
     if(!held){$('chips').innerHTML='<p>ضع عمود الدرجات وحده داخل الإطار. اسحب طرفي الإطار ليطابق عرض العمود.</p>';return}
-    $('chips').innerHTML=held.map((x,i)=>`<button data-i="${i}" class="pen${x.u?' u':''}" aria-label="تعديل الدرجة ${i+1}">${x.v??'–'}</button>`).join('')+'<button data-i="+" class="plus" aria-label="إضافة درجة">+</button>';
-    const u=held.filter(x=>x.u).length;say(u?ar(u,'راجع الرقم المظلل','راجع الرقمين المظللين','أرقام مظللة، راجعها','رقمًا مظللًا، راجعها'):held.length?'قارن الأرقام بالورقة':'أضف الدرجات بزر +');
+    $('chips').innerHTML=held.map((x,i)=>`<button data-i="${i}" class="pen${x.u?' u':''}" aria-label="تعديل الدرجة ${i+1}">${x.v??'–'}</button>`).join('')+(tot?`<button data-i="t" class="tt">المكتوب ${tot.v??'؟'}</button>`:'')+'<button data-i="+" class="plus" aria-label="إضافة درجة">+</button>';
+    $('chips').classList.toggle('many',held.length+(tot?3:1)>12);$('chips').querySelector('.u')?.scrollIntoView({block:'nearest'});
+    const u=held.filter(x=>x.u).length;say(agrees(held)?`يطابق المجموع المكتوب في الورقة: ${tot.v}`:tot?.v!=null&&!u?`المكتوب في الورقة ${tot.v}، راجع الأرقام`:u?ar(u,'راجع الرقم المظلل','راجع الرقمين المظللين','أرقام مظللة، راجعها','رقمًا مظللًا، راجعها'):held.length?'قارن الأرقام بالورقة':'أضف الدرجات بزر +');
     sums(held,false);
   }
   function hold(items=now,photo=true){
     clearTimeout(timer);heldAt=Date.now();held=items.map(i=>({v:i.v,u:!!i.u,text:i.text}));before=key(items);
-    if(photo&&snap.width){still.width=snap.width;still.height=snap.height;still.getContext('2d').drawImage(snap,0,0);still.hidden=false;draw(items)}
+    if(photo&&snap.width){still.width=snap.width;still.height=snap.height;still.getContext('2d').drawImage(snap,0,0);still.hidden=false;draw(items,tot)}else tot=null;
     $('big').disabled=false;$('big').textContent='التالي';$('big').classList.add('go2');frame.classList.add('done');chips();if(photo)navigator.vibrate?.(40);
   }
   /* "next": nothing of the last paper is kept */
   function clear(){
-    held=null;hist=[];now=[];wait=before?1:0;since=Date.now();still.hidden=true;still.width=still.height=1;$('tags').innerHTML='';chips();
+    held=null;hist=[];tots=[];tot=null;now=[];wait=before?1:0;since=Date.now();still.hidden=true;still.width=still.height=1;$('tags').innerHTML='';chips();
     frame.classList.remove('done');$('big').textContent='تثبيت القراءة';$('big').classList.remove('go2');$('big').disabled=true;sums([],true);say(stream?'ضع الورقة التالية':'');
     if(stream)next(0);else start();
   }
   $('big').onclick=()=>{if(!held){if(now.length)hold()}else if(Date.now()-heldAt>450)clear()}; // a tap meant to fix the reading must not skip it
-  $('chips').onclick=async e=>{
-    const b=e.target.closest('button');if(!b||!held)return;const add=b.dataset.i==='+',i=add?held.length:+b.dataset.i,x=add?{v:null}:held[i],mine=held;
+  $('chips').onclick=$('tags').onclick=async e=>{
+    const b=e.target.closest('[data-i]');if(!b||!held)return;const add=b.dataset.i==='+',i=add?held.length:+b.dataset.i,x=add?{v:null}:held[i],mine=held;
+    if(b.dataset.i==='t'){ // the reader took this number for the total: the teacher may count it after all
+      const a=await ask('المجموع المكتوب','لم يُحسب هذا الرقم مع الدرجات. إن كان درجة سؤال فاحسبه.',[['v','الدرجة',tot?.v??'','numeric']],'احسبه درجة'),v=a&&num(a.v);
+      if(a&&held===mine){if(v==null||v%1)toast('اكتب عددًا صحيحًا مثل 7 أو 12');else{tot=null;held.push({v,u:false,text:String(v)});chips()}}return;
+    }
     const a=await ask(add?'إضافة درجة':'تعديل الدرجة '+(i+1),'',[['v','الدرجة',x.v??'','numeric']],'حفظ',add?null:[['x','حذف']]);
     if(!a||held!==mine)return;
     if(a.act==='x')held.splice(i,1);
@@ -582,14 +597,14 @@ const Live=(()=>{
   const size=()=>{frame.style.width=(cfg.frame*100).toFixed(1)+'%'};size();
   let g=null;
   frame.addEventListener('pointerdown',e=>{const h=e.target.dataset?.s;if(!h||held)return;e.preventDefault();e.target.setPointerCapture(e.pointerId);g={s:+h,x:e.clientX,f:cfg.frame}});
-  frame.addEventListener('pointermove',e=>{if(!g)return;cfg.frame=Math.min(.9,Math.max(.22,g.f+g.s*2*(e.clientX-g.x)/stg.clientWidth));size();hist=[]});
+  frame.addEventListener('pointermove',e=>{if(!g)return;cfg.frame=Math.min(.9,Math.max(.22,g.f+g.s*2*(e.clientX-g.x)/stg.clientWidth));size();hist=[];tots=[]});
   for(const n of['pointerup','pointercancel'])frame.addEventListener(n,()=>{if(g){g=null;saveCfg()}});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else if(view==='live'&&!held&&LS.get('cam',0))start()});
   addEventListener('pagehide',stop);
   return{
     enter(){if(held)return;if(stream)next(0);else if(LS.get('cam',0))start();else card('اسمح للتطبيق باستخدام الكاميرا. الصورة تُقرأ داخل هاتفك ولا تُرسل ولا تُحفظ.')},
     leave(){if(!held)stop();else{stream?.getTracks().forEach(t=>t.stop());stream=null;vid.srcObject=null}},
-    idle:()=>!held,back(){if(held){clear();return true}return false},redo(){hist=[]}
+    idle:()=>!held,back(){if(held){clear();return true}return false},redo(){hist=[];tots=[]}
   };
 })();
 
