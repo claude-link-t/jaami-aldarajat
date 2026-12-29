@@ -352,6 +352,8 @@ const Reader=(()=>{
       }
       if(N.length){
         // crossed out and written again beside it: only the new number counts
+        // so much ink in one spot is a number that was inked over, whatever it resembles
+        for(const q of N)if(!q.off&&q.ok<.75&&q.p.n/T/Hh(q.p)>4&&q.p.n/W(q.p)/Hh(q.p)>.5&&N.some(o=>o!==q&&!o.off&&o.ok>.86))q.off=true;
         const good=N.filter(q=>!q.off);
         if(good.length&&good.length<N.length){N=good;crossed=true}
         if(N.length>1){ // two pens, or far apart: two readings of one mark, not one number of two digits
