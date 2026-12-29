@@ -206,7 +206,7 @@ const Reader=(()=>{
     return[Math.max(p.x0,cut(p.x0,-1)),Math.min(p.x1,cut(p.x1,1))];
   }
   /* one digit, a word, or two digits written as one stroke */
-  function name(P,a,w,p,set,T){
+  function name(P,a,w,p,set,T,whole){ // whole: do not try to cut it in two
     const ink=(x0,x1)=>{const ids=new Set(p.ids);let n=0;for(let y=p.y0;y<=p.y1;y++)for(let x=x0;x<=x1;x++)if(ids.has(P.id[y*w+x]))n++;return n/T/Hh(p)}; // length of the pen's way, in heights of the digit
     const[start,end]=tail(P,w,p),g=shape(P,a,w,p,start,end);if(!g)return null;
     let r=look(g,set);const ratio=(end-start+1)/Hh(p);
@@ -217,7 +217,7 @@ const Reader=(()=>{
     }
     if(r.c<20&&r.p>.55&&ratio<(r.p>.8?2.2:1.6))return[{d:r.c%10,p:r.same?r.p:r.p*.9,x0:p.x0,x1:p.x1}];
     if(r.c===20&&ratio>.8)return[{word:0,p:r.p,x0:p.x0,x1:p.x1}];
-    if(ratio>.75){ // try to cut it in two where the ink is thinnest; such a reading always asks for a look
+    if(ratio>.75&&!whole){ // try to cut it in two where the ink is thinnest; such a reading always asks for a look
       const ids=new Set(p.ids),n=W(p),col=new Float32Array(n);for(let x=0;x<n;x++)for(let y=p.y0;y<=p.y1;y++)if(ids.has(P.id[y*w+p.x0+x]))col[x]++;
       let best=null,struck=null;
       for(let x=Math.round(n*.22);x<=n*.78;x+=Math.max(1,Math.round(n/40))){
@@ -333,7 +333,7 @@ const Reader=(()=>{
         if(q){const o=Math.min(q.x1,p.x1)-Math.max(q.x0,p.x0)+1,m=Math.min(W(q),W(p));
           if(o>.35*m||(G2&&o>0&&((q.g/q.n>.5)!==(p.g/p.n>.5)||q.two)&&(q.two=true))||(Math.min(Hh(q),Hh(p))<H*.5&&p.x0-q.x1<H*.12)){G[G.length-1]=join(q,p);continue}}
         G.push(p)}
-      l.N=G.map(p=>({p,r:name(P,a,w,p,digits,T)||[]})).filter(q=>q.r.length);
+      l.N=G.map(p=>({p,r:name(P,a,w,p,digits,T,G.length>1&&(p.two||(G2&&p.g/p.n>.2&&p.g/p.n<.85)||p.n/T/Hh(p)>4.2))||[]})).filter(q=>q.r.length);
         for(const q of l.N){q.g=q.p.g/q.p.n;q.two=G2&&q.g>.2&&q.g<.85;q.off=q.two||q.r.some(t=>t.bad);q.ok=Math.min(...q.r.map(t=>t.p));if(q.off)struck.push(q.p)}
     }
     // the ends of a crossing-out that reach into the next row
