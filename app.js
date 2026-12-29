@@ -331,7 +331,7 @@ function fail(e,note=e?.note){
   $('shot').classList.add('off');$('again').hidden=code==='image_rejected';$('back').hidden=false;$('rcopy').hidden=false;
   $('barRead').hidden=true;$('barPhoto').hidden=$('seg').hidden=appending;$('gear').hidden=false;
 }
-const VER='2.3';let tick=0,began=0,stage='',size=0;
+const VER='2.4';let tick=0,began=0,stage='',size=0;
 async function read(fs,add,ready){
   fs=[...fs];if(!fs.length)return;
   if(!hasKey()){settings(1);return}
@@ -547,26 +547,26 @@ const Live=(()=>{
   }
   /* numbers beside the frame, level with the handwriting they come from */
   function draw(items,sum){
-    const b=box(),y=i=>b.y+(i.box[1]+i.box[3]/2-edge[0])/zoom,Y=items.map(y),L=Math.max(2,b.x-8).toFixed(1);
+    const b=box(),y=i=>b.y+(i.box[1]+i.box[3]/2-edge[0])/zoom,at=items.map((i,n)=>[i,n]).filter(([i])=>i.box),Y=at.map(([i])=>y(i)),L=Math.max(2,b.x-8).toFixed(1);
     let gap=36;for(let i=1;i<Y.length;i++)gap=Math.min(gap,Y[i]-Y[i-1]);const h=Math.max(17,gap-2); // close rows get smaller tags, so none covers another
     $('tags').style.setProperty('--t',h.toFixed(1)+'px');
-    $('tags').innerHTML=items.map((i,n)=>`<b data-i="${n}" class="${(i.u??!i.sure)?'u':''}" style="top:${Y[n].toFixed(1)}px;left:${L}px">${esc(i.word?'صفر':i.text)}</b>`).join('')
+    $('tags').innerHTML=at.map(([i,n],k)=>`<b data-i="${n}" class="${(i.u??!i.sure)?'u':''}" style="top:${Y[k].toFixed(1)}px;left:${L}px">${esc(i.word?'صفر':i.text)}</b>`).join('')
       +(sum&&y(sum)<b.h-8?`<b class="t" style="top:${y(sum).toFixed(1)}px;left:${L}px">المجموع</b>`:'');
   }
   function sums(items,live){
     const t=r2(items.reduce((a,i)=>a+(i.v||0),0));
-    $('ltot').textContent=items.length?t:'–';$('leq').textContent=items.map(i=>i.v??'–').join(' + ');
+    $('ltot').textContent=items.length?t:'–';$('leq').textContent=items.map(i=>i.v??'؟').join(' + ');
     $('res').classList.toggle('held',!live);$('res').classList.toggle('doubt',items.some(i=>i.u)||(!live&&tot?.v!=null&&!agrees(items)));
   }
   function chips(){
     if(!held){$('chips').innerHTML='<p>ضع عمود الدرجات وحده داخل الإطار. اسحب طرفي الإطار ليطابق عرض العمود.</p>';return}
-    $('chips').innerHTML=held.map((x,i)=>`<button data-i="${i}" class="pen${x.u?' u':''}" aria-label="تعديل الدرجة ${i+1}">${x.v??'–'}</button>`).join('')+(tot?`<button data-i="t" class="tt">المكتوب ${tot.v??'؟'}</button>`:'')+'<button data-i="+" class="plus" aria-label="إضافة درجة">+</button>';
+    $('chips').innerHTML=held.map((x,i)=>`<button data-i="${i}" class="pen${x.u?' u':''}" aria-label="تعديل الدرجة ${i+1}">${x.v??'؟'}</button>`).join('')+(tot?`<button data-i="t" class="tt">المكتوب ${tot.v??'؟'}</button>`:'')+'<button data-i="+" class="plus" aria-label="إضافة درجة">+</button>';
     $('chips').classList.toggle('many',held.length+(tot?3:1)>12);$('chips').querySelector('.u')?.scrollIntoView({block:'nearest'});
     const u=held.filter(x=>x.u).length;say(agrees(held)?`يطابق المجموع المكتوب في الورقة: ${tot.v}`:tot?.v!=null&&!u?`المكتوب في الورقة ${tot.v}، راجع الأرقام`:u?ar(u,'راجع الرقم المظلل','راجع الرقمين المظللين','أرقام مظللة، راجعها','رقمًا مظللًا، راجعها'):held.length?'قارن الأرقام بالورقة':'أضف الدرجات بزر +');
     sums(held,false);
   }
   function hold(items=now,photo=true){
-    clearTimeout(timer);heldAt=Date.now();held=items.map(i=>({v:i.v,u:!!i.u,text:i.text}));before=key(items);
+    clearTimeout(timer);heldAt=Date.now();held=items.map(i=>({v:i.v,u:!!i.u,text:i.text,word:i.word,box:i.box}));before=key(items);
     if(photo&&snap.width){still.width=snap.width;still.height=snap.height;still.getContext('2d').drawImage(snap,0,0);still.hidden=false;draw(items,tot)}else tot=null;
     $('big').disabled=false;$('big').textContent='التالي';$('big').classList.add('go2');frame.classList.add('done');chips();if(photo)navigator.vibrate?.(40);
   }
@@ -581,13 +581,13 @@ const Live=(()=>{
     const b=e.target.closest('[data-i]');if(!b||!held)return;const add=b.dataset.i==='+',i=add?held.length:+b.dataset.i,x=add?{v:null}:held[i],mine=held;
     if(b.dataset.i==='t'){ // the reader took this number for the total: the teacher may count it after all
       const a=await ask('المجموع المكتوب','لم يُحسب هذا الرقم مع الدرجات. إن كان درجة سؤال فاحسبه.',[['v','الدرجة',tot?.v??'','numeric']],'احسبه درجة'),v=a&&num(a.v);
-      if(a&&held===mine){if(v==null||v%1)toast('اكتب عددًا صحيحًا مثل 7 أو 12');else{tot=null;held.push({v,u:false,text:String(v)});chips()}}return;
+      if(a&&held===mine){if(v==null||v%1)toast('اكتب عددًا صحيحًا مثل 7 أو 12');else{tot=null;held.push({v,u:false,text:String(v),box:null});chips();if(!still.hidden)draw(held,tot)}}return;
     }
     const a=await ask(add?'إضافة درجة':'تعديل الدرجة '+(i+1),'',[['v','الدرجة',x.v??'','numeric']],'حفظ',add?null:[['x','حذف']]);
     if(!a||held!==mine)return;
     if(a.act==='x')held.splice(i,1);
-    else{const v=num(a.v);if(v==null||v%1){toast('اكتب عددًا صحيحًا مثل 7 أو 12');return}held[i]={v,u:false,text:String(v)}}
-    chips();
+    else{const v=num(a.v);if(v==null||v%1){toast('اكتب عددًا صحيحًا مثل 7 أو 12');return}held[i]={v,u:false,text:String(v),box:x.box}}
+    chips();if(!still.hidden)draw(held,tot);
   };
   $('mano').onclick=()=>{if(!held){hold([],false);before=''}$('chips').querySelector('.plus').click()};
   $('camgo').onclick=start;
