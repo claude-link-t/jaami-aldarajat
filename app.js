@@ -331,7 +331,7 @@ function fail(e,note=e?.note){
   $('shot').classList.add('off');$('again').hidden=code==='image_rejected';$('back').hidden=false;$('rcopy').hidden=false;
   $('barRead').hidden=true;$('barPhoto').hidden=$('seg').hidden=appending;$('gear').hidden=false;
 }
-const VER='2.5';let tick=0,began=0,stage='',size=0;
+const VER='2.6';let tick=0,began=0,stage='',size=0;
 async function read(fs,add,ready){
   fs=[...fs];if(!fs.length)return;
   if(!hasKey()){settings(1);return}
@@ -515,9 +515,9 @@ const Live=(()=>{
     const n=+Object.keys(c).sort((a,b)=>c[b]-c[a])[0]||0,same=last.filter(r=>r.length===n);if(!n)return{items:[],votes:0,all:last.length};
     const items=[];
     for(let i=0;i<n;i++){
-      const t={};for(const r of same){const q=t[r[i].text]??={text:r[i].text,v:r[i].v,n:0,p:0,sure:0,word:r[i].word};q.n++;q.p+=r[i].p||0;if(r[i].sure)q.sure++}
+      const t={};for(const r of same){const q=t[r[i].text]??={text:r[i].text,v:r[i].v,n:0,p:0,sure:0,word:r[i].word,alt:r[i].alt};q.n++;q.p+=r[i].p||0;if(r[i].sure)q.sure++}
       const [a]=Object.values(t).sort((x,y)=>y.n-x.n||y.p-x.p);
-      items.push({text:a.text,v:a.v,word:a.word,part:a.n/same.length,u:a.n/same.length<.7||a.sure/a.n<.6,box:same[same.length-1][i].box});
+      items.push({text:a.text,v:a.v,word:a.word,alt:a.alt,part:a.n/same.length,u:a.n/same.length<.7||a.sure/a.n<.6,box:same[same.length-1][i].box});
     }
     return{items,votes:same.length,all:last.length};
   }
@@ -525,8 +525,10 @@ const Live=(()=>{
   function voteTotal(){
     const last=tots.slice(-7),all=last.filter(Boolean);if(all.length<last.length*.5||!all.length)return null;
     const c={};for(const t of all)if(t.sure)c[t.v]=(c[t.v]||0)+1;const[v,n]=Object.entries(c).sort((a,b)=>b[1]-a[1])[0]||[];
-    return{v:n>=3&&n>=all.length*.6?+v:null,box:all[all.length-1].box};
+    return{v:n>=(+v===plus(now)?2:3)&&n>=all.length*.5?+v:null,box:all[all.length-1].box};
   }
+  // the sum differs from the written total: the number whose second reading explains the difference asks for a look
+  const suspect=a=>{if(tot?.v==null||agrees(a))return;const d=tot.v-plus(a),q=a.filter(i=>i.alt!=null&&i.alt-i.v===d);if(q.length<4)for(const i of q)i.u=true};
   const plus=a=>a.reduce((s,i)=>s+(i.v||0),0),agrees=a=>tot?.v!=null&&a.length>2&&plus(a)===tot.v;
   function take(r){
     const mid=i=>i.box[1]+i.box[3]/2,out=r.items.some(i=>!i.bad&&i.box[3]>r.H*.45&&(mid(i)<edge[0]||mid(i)>edge[1]));
@@ -536,13 +538,15 @@ const Live=(()=>{
       if(++wait>3)wait=0;hist=[];tots=[];
     }
     hist.push(r.items);tots.push(r.total||null);if(hist.length>12){hist.shift();tots.shift()}
-    const q=vote();now=q.items;tot=voteTotal();if(agrees(now))for(const i of now)i.u=false;draw(r.items,r.total);sums(now,true);$('big').disabled=!now.length;
+    const q=vote();now=q.items;tot=voteTotal();if(agrees(now))for(const i of now)i.u=false;else suspect(now);
+    draw(r.items,r.total);sums(now,true);$('big').disabled=!now.length;
     if(out||(r.cut&&r.items.length)){say('توجد أرقام خارج الإطار، أبعد الهاتف قليلًا');return}
     if(r.small){say('قرّب الهاتف من الورقة');return}
     if(!r.items.length){say('وجّه الإطار إلى عمود الدرجات');return}
     say('ثبّت يدك…');
     const n=now.filter(i=>i.u).length,doubt=n>0;
     if(n>Math.max(1,now.length*.34)){say('الأرقام غير واضحة، قرّب الهاتف وثبّته');return}
+    if(agrees(now)&&q.votes>1&&key(r.items)===key(now)){hold();return} // the written total confirms the reading
     if(q.votes>=(doubt?6:4)&&q.votes/q.all>=(doubt?.8:.6)&&now.every(i=>i.part>=(doubt?.5:.7))&&key(r.items)===key(now))hold();
   }
   /* numbers beside the frame, level with the handwriting they come from */
@@ -560,13 +564,13 @@ const Live=(()=>{
   }
   function chips(){
     if(!held){$('chips').innerHTML='<p>ضع عمود الدرجات وحده داخل الإطار. اسحب طرفي الإطار ليطابق عرض العمود.</p>';return}
-    $('chips').innerHTML=held.map((x,i)=>`<button data-i="${i}" class="pen${x.u?' u':''}" aria-label="تعديل الدرجة ${i+1}">${x.v??'؟'}</button>`).join('')+(tot?`<button data-i="t" class="tt">المكتوب ${tot.v??'؟'}</button>`:'')+'<button data-i="+" class="plus" aria-label="إضافة درجة">+</button>';
-    $('chips').classList.toggle('many',held.length+(tot?3:1)>12);$('chips').querySelector('.u')?.scrollIntoView({block:'nearest'});
-    const u=held.filter(x=>x.u).length;say(agrees(held)?`يطابق المجموع المكتوب في الورقة: ${tot.v}`:tot?.v!=null&&!u?`المكتوب في الورقة ${tot.v}، راجع الأرقام`:u?ar(u,'راجع الرقم المظلل','راجع الرقمين المظللين','أرقام مظللة، راجعها','رقمًا مظللًا، راجعها'):held.length?'قارن الأرقام بالورقة':'أضف الدرجات بزر +');
+    $('chips').innerHTML=held.map((x,i)=>`<button data-i="${i}" class="pen${x.u?' u':''}" aria-label="تعديل الدرجة ${i+1}">${x.v??'؟'}</button>`).join('')+(tot?`<button data-i="t" class="tt" aria-label="المجموع المكتوب في الورقة"><small>المكتوب</small>${tot.v??'؟'}</button>`:'')+'<button data-i="+" class="plus" aria-label="إضافة درجة">+</button>';
+    $('chips').classList.toggle('many',held.length+(tot?2:1)>12);$('chips').querySelector('.u')?.scrollIntoView({block:'nearest'});
+    const u=held.filter(x=>x.u).length;say(agrees(held)?`يطابق المجموع المكتوب في الورقة: ${tot.v}`:tot?.v!=null&&!u?`المكتوب في الورقة ${tot.v}، راجع الأرقام`:tot?.v!=null?`المكتوب في الورقة ${tot.v}، راجع المظلل`:u?ar(u,'راجع الرقم المظلل','راجع الرقمين المظللين','أرقام مظللة، راجعها','رقمًا مظللًا، راجعها'):held.length?'قارن الأرقام بالورقة':'أضف الدرجات بزر +');
     sums(held,false);
   }
   function hold(items=now,photo=true){
-    clearTimeout(timer);heldAt=Date.now();held=items.map(i=>({v:i.v,u:!!i.u,text:i.text,word:i.word,box:i.box}));before=key(items);
+    clearTimeout(timer);heldAt=Date.now();held=items.map(i=>({v:i.v,u:!!i.u,text:i.text,word:i.word,box:i.box,alt:i.alt}));before=key(items);
     if(photo&&snap.width){still.width=snap.width;still.height=snap.height;still.getContext('2d').drawImage(snap,0,0);still.hidden=false;draw(items,tot)}else tot=null;
     $('big').disabled=false;$('big').textContent='التالي';$('big').classList.add('go2');frame.classList.add('done');chips();if(photo)navigator.vibrate?.(40);
   }
@@ -587,7 +591,7 @@ const Live=(()=>{
     if(!a||held!==mine)return;
     if(a.act==='x')held.splice(i,1);
     else{const v=num(a.v);if(v==null||v%1){toast('اكتب عددًا صحيحًا مثل 7 أو 12');return}held[i]={v,u:false,text:String(v),box:x.box}}
-    chips();if(!still.hidden)draw(held,tot);
+    if(!held.some(i=>i.u))suspect(held);chips();if(!still.hidden)draw(held,tot);
   };
   $('mano').onclick=()=>{if(!held){hold([],false);before=''}$('chips').querySelector('.plus').click()};
   $('camgo').onclick=start;
