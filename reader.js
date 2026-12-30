@@ -131,12 +131,12 @@ const Reader=(()=>{
 
   /* Lines drawn by hand between the numbers, in the same ink: find long, thin, nearly level strokes and take them away,
      also where a digit stands on one. A stroke that belongs to a digit (the foot of a 2) starts at the digit, so it stays. */
-  function offRules(a,w,h,lo,printed){
+  function offRules(a,w,h,lo,printed,hi){
     const o=Float32Array.from(a),rules=[];
     const cols=()=>{const C=[];for(let x=0;x<w;x++){const R=[];for(let y=0;y<h;){if(o[y*w+x]<=lo){y++;continue}let e=y;while(e<h&&o[e*w+x]>lo)e++;R.push([y,e-1]);y=e}C.push(R)}return C};
     let C=cols();
     // pen width: the shorter of the two runs through each ink pixel, middle value
-    const N=[];for(let y=0;y<h;y++)for(let x=0;x<w;){if(o[y*w+x]<=lo){x++;continue}let e=x;while(e<w&&o[y*w+e]>lo)e++;const m=(x+e)>>1,v=C[m].find(q=>q[0]<=y&&q[1]>=y);N.push(Math.min(e-x,v?v[1]-v[0]+1:99));x=e}
+    const N=[];for(let y=0;y<h;y++)for(let x=0;x<w;){if(o[y*w+x]<=lo){x++;continue}let e=x,k=0;while(e<w&&o[y*w+e]>lo){if(o[y*w+e]>k)k=o[y*w+e];e++}if(k<hi){x=e;continue}const m=(x+e)>>1,v=C[m].find(q=>q[0]<=y&&q[1]>=y);N.push(Math.min(e-x,v?v[1]-v[0]+1:99));x=e}
     if(N.length<20)return{a:o,rules,T:3};
     N.sort((x,y)=>x-y);const T=Math.max(2,N[N.length>>1]);if(printed)return{a:o,rules,T};const thin=T*2.4,least=w*.17,skip=new Set;
     for(let turn=0;turn<40;turn++){
@@ -153,8 +153,9 @@ const Reader=(()=>{
       let xa=-1,xb=-1,s=-1,last=-1,len=0;
       for(let x=0;x<=w;x++){const ok=x<w&&at[x];if(ok){if(s<0)s=x;last=x}if(s>=0&&(x===w||x-last>T*3)){if(last-s>len){len=last-s;xa=s;xb=last}s=-1}}
       while(xa<xb&&at[xa]?.thick)xa++;while(xb>xa&&at[xb]?.thick)xb--;len=xb-xa+1;
-      let used=0;for(let x=xa;x<=xb;x++)if(at[x]&&!at[x].thick)used++;
-      if(len<least||used<len*.45){skip.add(best.id);for(let d=-2;d<=2;d++)skip.add(best.k+':'+(best.c+(w*.15|0)+d));continue}
+      let used=0,near=0;for(let x=xa;x<=xb;x++)if(at[x]&&!at[x].thick){used++;if(at[x].d<Math.max(1.5,T*.4))near++}
+      // a short one must be straight: the word for zero and a flat ring are not lines
+      if(len<least||used<len*.45||(len<w*.42&&near<used*.86)){skip.add(best.id);for(let d=-2;d<=2;d++)skip.add(best.k+':'+(best.c+(w*.15|0)+d));continue}
       // the line's own width: where the ink is wider, something else touches it (the foot of a 1, a second line)
       const tl=[];for(let x=xa;x<=xb;x++)if(at[x]&&!at[x].thick)tl.push(at[x].q[1]-at[x].q[0]+1);tl.sort((x,y)=>x-y);const own1=tl[tl.length>>1]||T;
       for(let x=xa;x<=xb;x++)if(at[x]&&at[x].q[1]-at[x].q[0]+1>Math.max(own1*1.5,own1+2))at[x].thick=true;
@@ -287,7 +288,7 @@ const Reader=(()=>{
       const m=hlines(dark,w,h),R=items.map(i=>row(m,w,h,i.box)),H=R.map(([a,b])=>a!=null&&b!=null?b-a:null),all=H.filter(v=>v!=null).sort((a,b)=>a-b);
       const wide=R.map(([a],i)=>a==null?0:reach(m,w,h,Math.max(2,items[i].box[0]-8),Math.round(a))).sort((a,b)=>a-b);
       if(all.length>=3&&all.length>=items.length*.6&&wide[wide.length>>1]>.78){
-        const mid=all[(all.length-1)>>1],tall=k=>R[k][0]!=null&&(R[k][1]!=null?R[k][1]-R[k][0]>mid*1.42:h-R[k][0]>mid*1.28); // a row whose lower line is not in sight has already outgrown the others
+        const mid=all[(all.length-1)>>1],tall=k=>R[k][0]!=null&&(R[k][1]!=null?R[k][1]-R[k][0]>mid*1.42:h-R[k][0]>mid*1.28&&items[k].box[1]+items[k].box[3]/2-R[k][0]>mid*.74); // where the lower line is hidden, by a finger or by the edge, a number that stands where an ordinary row would hold it is a mark
         let i=items.length;while(i>0&&tall(i-1))i--;
         const up=H.slice(0,i).filter(v=>v!=null);
         const even=up.length>=i*.6&&up.filter(v=>v>mid*.75&&v<mid*1.3).length>=up.length*.8;
@@ -318,7 +319,7 @@ const Reader=(()=>{
     const table=printedLines(print,w,h),printed=table.length>=4,gaps=table.slice(1).map((l,i)=>l[w>>1]-table[i][w>>1]).sort((x,y)=>x-y),rowH=gaps[gaps.length>>1]||0,at=(x,y)=>{let n=0;for(const l of table)if(l[x]<y)n++;return n};
     const lo=s*(ink==='dark'?.34:.27),hi=s*.42;
     if(ink==='dark')a=offTable(a,w,h,lo,hi);else{raw=a;a=even(a,w,h,s)}
-    const rule=offRules(a,w,h,lo,printed);a=rule.a;
+    const rule=offRules(a,w,h,lo,printed,hi);a=rule.a;
     const P=pieces(a,w,h,lo,hi);let L=P.list.filter(p=>p.area>=6);const T=rule.T;
     // crumbs of a removed line
     if(rule.rules.length)L=L.filter(p=>!(Hh(p)<=T*2.4&&rule.rules.some(u=>{const x=(p.x0+p.x1)/2;return x>u.xa-T*3&&x<u.xb+T*3&&Math.abs((p.y0+p.y1)/2-(u.m*x+u.c))<T*3.2})));
