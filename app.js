@@ -331,7 +331,7 @@ function fail(e,note=e?.note){
   $('shot').classList.add('off');$('again').hidden=code==='image_rejected';$('back').hidden=false;$('rcopy').hidden=false;
   $('barRead').hidden=true;$('barPhoto').hidden=$('seg').hidden=appending;$('gear').hidden=false;
 }
-const VER='2.7';let tick=0,began=0,stage='',size=0;
+const VER='2.8';let tick=0,began=0,stage='',size=0;
 async function read(fs,add,ready){
   fs=[...fs];if(!fs.length)return;
   if(!hasKey()){settings(1);return}

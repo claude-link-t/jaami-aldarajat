@@ -320,7 +320,12 @@ const Reader=(()=>{
     const lo=s*(ink==='dark'?.34:.27),hi=s*.42;
     if(ink==='dark')a=offTable(a,w,h,lo,hi);else{raw=a;a=even(a,w,h,s)}
     const rule=offRules(a,w,h,lo,printed,hi);a=rule.a;
-    const P=pieces(a,w,h,lo,hi);let L=P.list.filter(p=>p.area>=6);const T=rule.T;
+    const P=pieces(a,w,h,lo,hi);let L=P.list.filter(p=>p.area>=6),T=rule.T;
+    if(printed){ // the pen's width, measured on the writing itself and not on specks
+      const big=new Set(L.filter(p=>Math.max(W(p),Hh(p))>h*.018).flatMap(p=>p.ids)),N=[];
+      for(let y=0;y<h;y+=2)for(let x=0;x<w;){const k=P.id[y*w+x];if(!k||!big.has(k)){x++;continue}let e=x;while(e<w&&P.id[y*w+e]===k)e++;const m=(x+e)>>1;let t=y,b=y;while(t>0&&P.id[(t-1)*w+m]===k)t--;while(b<h-1&&P.id[(b+1)*w+m]===k)b++;N.push(Math.min(e-x,b-t+1));x=e}
+      if(N.length>20){N.sort((x,y)=>x-y);T=Math.max(2,N[N.length>>1])}
+    }
     // crumbs of a removed line
     if(rule.rules.length)L=L.filter(p=>!(Hh(p)<=T*2.4&&rule.rules.some(u=>{const x=(p.x0+p.x1)/2;return x>u.xa-T*3&&x<u.xb+T*3&&Math.abs((p.y0+p.y1)/2-(u.m*x+u.c))<T*3.2})));
     // writing that runs out of the frame belongs to the neighbouring column
@@ -373,10 +378,15 @@ const Reader=(()=>{
       // pieces that sit above each other are strokes of the same digit (the bar of a 5, an open 4)
       let G=[];for(const p of l.parts.sort((x,y)=>x.x0-y.x0)){const q=G[G.length-1];
         if(q){const o=Math.min(q.x1,p.x1)-Math.max(q.x0,p.x0)+1,m=Math.min(W(q),W(p));
-          if(o>.35*m||(G2&&o>0&&((q.g/q.n>.5)!==(p.g/p.n>.5)||q.two)&&(q.two=true))||(Math.min(Hh(q),Hh(p))<H*.5&&p.x0-q.x1<H*.12)){G[G.length-1]=join(q,p);continue}}
+          if(o>.35*m||(G2&&o>.25*m&&((q.g/q.n>.5)!==(p.g/p.n>.5)||q.two)&&(q.two=true))||(Math.min(Hh(q),Hh(p))<H*.5&&p.x0-q.x1<H*.12)){G[G.length-1]=join(q,p);continue}}
         G.push(p)}
-      l.N=G.map(p=>({p,r:name(P,a,w,p,digits,T,G.length>1&&(p.two||(G2&&p.g/p.n>.2&&p.g/p.n<.85)||p.n/T/Hh(p)>4.2))||[]})).filter(q=>q.r.length);
-        for(const q of l.N){q.g=q.p.g/q.p.n;q.two=G2&&q.g>.2&&q.g<.85;q.off=q.two||q.r.some(t=>t.bad);q.ok=Math.min(...q.r.map(t=>t.p));q.p.two=q.two;if(q.off)struck.push(q.p)}
+      // a solid spot to the right of a digit is the zero of ١٠ and ٢٠
+      const spot=(p,i)=>{if(digits!=='arab'||!i)return false;const q=G[i-1],m=Math.max(W(p),Hh(p)),c=(p.y0+p.y1)/2;const f=p.n/W(p)/Hh(p);if(m>H*.68||m<H*.16||Math.min(W(p),Hh(p))<m*.5||f<(m>H*.5?.68:.6))return false;
+        let u=0,k=0,t=0;const X=(p.x0+p.x1)/2,rx=W(p)*.13,ry=Hh(p)*.13;for(let y=p.y0;y<=p.y1;y++)for(let x=p.x0;x<=p.x1;x++){const v=a[y*w+x];if(v>t)t=v;if(Math.abs(x-X)<=rx&&Math.abs(y-c)<=ry){u+=v;k++}}
+        if(k&&u/k<t*.5)return false; // hollow in the middle: a small ٥
+        return Hh(q)>m*1.25&&p.x0-q.x1<H*.9&&c>q.y0&&c<q.y1+H*.2};
+      l.N=G.map((p,i)=>({p,zero:spot(p,i),r:spot(p,i)?[{d:0,p:.97,x0:p.x0,x1:p.x1}]:name(P,a,w,p,digits,T,G.length>1&&(p.two||(G2&&p.g/p.n>.2&&p.g/p.n<.85)||p.n/T/Hh(p)>4.2))||[]})).filter(q=>q.r.length);
+        for(const q of l.N){q.g=q.p.g/q.p.n;q.two=G2&&q.g>.2&&q.g<.85;q.off=q.two||q.r.some(t=>t.bad);q.ok=Math.min(...q.r.map(t=>t.p));q.p.two=q.two;if(q.two||(q.off&&q.p.n/T/Hh(q.p)>2.6&&q.p.n/W(q.p)/Hh(q.p)>.36))struck.push(q.p)}
     }
     // the ends of a crossing-out that reach into the next row
     const bit=q=>!q.off&&struck.some(z=>q.ok<(z.two&&z.row===q.p.row?.92:.6)&&(z.row!==q.p.row||G2)&&Math.max(z.x0,q.p.x0)-Math.min(z.x1,q.p.x1)<H*.15&&Math.max(z.y0,q.p.y0)-Math.min(z.y1,q.p.y1)<H*.2);
@@ -396,6 +406,7 @@ const Reader=(()=>{
         // crossed out and written again beside it: only the new number counts
         // so much ink in one spot is a number that was inked over, whatever it resembles
         for(const q of N)if(!q.off&&q.ok<.75&&q.p.n/T/Hh(q.p)>4&&q.p.n/W(q.p)/Hh(q.p)>.5&&N.some(o=>o!==q&&!o.off&&o.ok>.86))q.off=true;
+        if(N.some(q=>q.off))N=N.filter(q=>!q.zero); // a spot beside a crossing-out is a bit of it
         const good=N.filter(q=>!q.off);
         if(good.length&&good.length<N.length){N=good;crossed=true}
         if(N.length>1){ // two pens, or far apart: two readings of one mark, not one number of two digits
@@ -408,24 +419,31 @@ const Reader=(()=>{
       let R=N.flatMap(q=>q.r);const B=crossed&&N.length?N.map(q=>q.p).reduce(join):l;
       if(!R.length)continue;
       // marks are whole numbers, so a dot is never a decimal point; in Arabic numerals a dot at mid height is a zero
-      const Z=[...R.map(r=>({...r,x:(r.x0+r.x1)/2})),...D.map(d=>({pt:true,x:(d.x0+d.x1)/2,y:((d.y0+d.y1)/2-y0)/(y1-y0+1),slim:W(d)<Hh(d)*.6}))].sort((x,y)=>x.x-y.x);
+      const Z=[...R.map(r=>({...r,x:(r.x0+r.x1)/2})),...D.map(d=>({pt:true,x:(d.x0+d.x1)/2,y:((d.y0+d.y1)/2-y0)/(y1-y0+1),full:Math.min(W(d),Hh(d))>H*.15&&d.n/W(d)/Hh(d)>.5}))].sort((x,y)=>x.x-y.x);
       let text='',p=1,word=false,bad=false;
       Z.forEach(t=>{
-        if(t.pt){if(digits==='arab'&&text&&t.y<.97&&t.y>.1){text+='0';p=Math.min(p,.8)}return} // zero is written as a word, so a dot after a digit always asks for a look
+        if(t.pt){if(digits==='arab'&&text&&!crossed&&t.y<.97&&t.y>.28){text+='0';if(!t.full)p=Math.min(p,.8)}return} // the zero of ١٠: a small or thin dot may be a speck, so it asks for a look
         if(t.word!=null){word=true;p=Math.min(p,t.p);return}
         text+=t.d;p=Math.min(p,t.p);if(t.bad)bad=true;
       });
       if(word&&!text)text='0';if(!text)continue;
+      // nothing that looks like a number: say so instead of guessing
+      if(R.length===1&&R[0].junk>.8){items.push({v:null,sure:false,p:0,bad:true,box:[B.x0,B.y0,W(B),Hh(B)],text:'؟'});continue}
       const v=parseInt(text,10);if(!(v>=0))continue;
-      items.push({v,sure:!bad&&p>SURE&&v<=100&&!/^0\d/.test(text),p,bad,word,box:[B.x0,B.y0,W(B),Hh(B)],text,crossed,alt:R.length===1&&text.length===1?R[0].alt:null}); // alt: what else it could be
+      items.push({v,sure:!bad&&p>SURE&&v<=100&&!/^0\d/.test(text)&&!(digits==='arab'&&v>20&&v%10===0),p,bad,word,box:[B.x0,B.y0,W(B),Hh(B)],text,crossed,alt:R.length===1&&text.length===1?R[0].alt:null}); // alt: what else it could be
     }
     items.sort((x,y)=>x.box[1]+x.box[3]/2-y.box[1]-y.box[3]/2);
     if(printed&&items.length>1){
       const X0=Math.min(...items.map(i=>i.box[0])),X1=Math.max(...items.map(i=>i.box[0]+i.box[2])),xa=Math.max(T*3|0,X0-H*.5|0),xb=Math.min(w-T*3|0,X1+H*.5|0),of=i=>at(Math.min(w-1,Math.round(i.box[0]+i.box[2]/2)),i.box[1]+i.box[3]/2),have=new Set(items.map(of)),rows=[...have].sort((x,y)=>x-y),lowD=Math.max(.16,ld*.3);
-      for(let k=rows[0]+1;k<rows[rows.length-1];k++){if(have.has(k))continue;const A=table[k-1],B=table[k];if(!A||!B||B[w>>1]-A[w>>1]>rowH*1.4||B[w>>1]-A[w>>1]<rowH*.7)continue;
+      for(let k=rows[0];k<=rows[rows.length-1];k++){const was=items.filter(i=>of(i)===k);if(was.length>1||(was.length&&(was[0].sure||was[0].crossed)))continue;const A=table[k-1],B=table[k];if(!A||!B||B[w>>1]-A[w>>1]>rowH*1.4||B[w>>1]-A[w>>1]<rowH*.7)continue;
         const m=new Float32Array(w*h);let pad=T*1.2+3;for(let x=xa;x<=xb;x++)for(let y=Math.ceil(A[x]+pad);y<B[x]-pad;y++){const i=y*w+x;m[i]=Math.max(dark[i],a[i],green[i])}
-        const y0=Math.max(0,Math.min(A[xa],A[xb])|0),y1=Math.min(h-1,Math.max(B[xa],B[xb])|0),sub=m.subarray(y0*w,(y1+1)*w),Q=pieces(sub,w,y1-y0+1,lowD,lowD*1.3).list.filter(p=>Hh(p)>H*.45&&W(p)<H*3&&!(W(p)<=T*2.2&&Hh(p)>rowH-2*pad-4));
-        if(Q.length){const q=Q.reduce(join);items.push({v:null,sure:false,p:0,bad:true,box:[q.x0,q.y0+y0,W(q),Hh(q)],text:'؟'})}
+        const y0=Math.max(0,Math.min(A[xa],A[xb])|0),y1=Math.min(h-1,Math.max(B[xa],B[xb])|0),sub=m.subarray(y0*w,(y1+1)*w),P2=pieces(sub,w,y1-y0+1,lowD,lowD*1.3),Q=P2.list.filter(p=>Hh(p)>H*.45&&W(p)<H*3&&!(W(p)<=T*2.2&&Hh(p)>rowH-2*pad-4));
+        if(!Q.length)continue;
+        const q=Q.reduce(join),b=was[0]?.box;if(b&&(Hh(q)<b[3]*1.4||W(q)*Hh(q)<b[2]*b[3]*1.6))continue;
+        // a mark in black among coloured ones: read it, and always ask for a look
+        const z=name(P2,sub,w,{...q,n:q.n||q.area},digits,T)||[],fine=z.length&&z.every(t=>!t.bad),text=fine?z.map(t=>t.word!=null?'0':t.d).join(''):'؟';
+        if(was.length)items.splice(items.indexOf(was[0]),1);
+        items.push({v:fine?parseInt(text,10):null,sure:false,p:fine?Math.min(.8,...z.map(t=>t.p)):0,bad:!fine,word:fine&&z[0].word!=null,box:[q.x0,q.y0+y0,W(q),Hh(q)],text});
       }
       items.sort((x,y)=>x.box[1]+x.box[3]/2-y.box[1]-y.box[3]/2);
     }
