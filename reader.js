@@ -289,10 +289,12 @@ const Reader=(()=>{
       const wide=R.map(([a],i)=>a==null?0:reach(m,w,h,Math.max(2,items[i].box[0]-8),Math.round(a))).sort((a,b)=>a-b);
       if(all.length>=3&&all.length>=items.length*.6&&wide[wide.length>>1]>.78){
         const mid=all[(all.length-1)>>1],tall=k=>R[k][0]!=null&&(R[k][1]!=null?R[k][1]-R[k][0]>mid*1.42:h-R[k][0]>mid*1.28&&items[k].box[1]+items[k].box[3]/2-R[k][0]>mid*.74); // where the lower line is hidden, by a finger or by the edge, a number that stands where an ordinary row would hold it is a mark
-        let i=items.length;while(i>0&&tall(i-1))i--;
+        let e=items.length;while(e>3&&items[e-1].bad&&!tall(e-1))e--; // unreadable bits below the total
+        if(!tall(e-1))e=items.length;
+        let i=e;while(i>0&&tall(i-1))i--;
         const up=H.slice(0,i).filter(v=>v!=null);
         const even=up.length>=i*.6&&up.filter(v=>v>mid*.75&&v<mid*1.3).length>=up.length*.8;
-        if(i<items.length&&items.length-i<=3&&i>=2&&even)return i;
+        if(i<e&&e-i<=3&&i>=2&&even){const t=items[i];if(e-i===1&&t.v!=null&&!t.bad&&t.p>.7&&t.v===items.slice(0,i).reduce((a,q)=>a+(q.v||0),0))t.sure=true;return i}
         const b=R[items.length-1][1];if(even&&b!=null){const x=items[items.length-1].box,c=[x[0],b+5,x[2],2],n=row(m,w,h,c)[1];if((n!=null?n-b>mid*1.42:h-b>mid*1.28))under.ok=true}
       }
     }
@@ -411,7 +413,8 @@ const Reader=(()=>{
         if(good.length&&good.length<N.length){N=good;crossed=true}
         if(N.length>1){ // two pens, or far apart: two readings of one mark, not one number of two digits
           const g=N.filter(q=>q.g>.85),d=N.filter(q=>q.g<=.2);
-          if(G2&&g.length&&d.length){N=g;for(const q of N)for(const t of q.r)t.p=Math.min(t.p,.8);crossed=true}
+          if(G2&&g.length&&d.length){const scrawl=g.every(q=>q.ok<.8&&q.p.n/T/Hh(q.p)>2.2&&q.p.n/W(q.p)/Hh(q.p)>.38)&&d.every(q=>q.ok>.95);N=scrawl?d:g; /* green is the correction, unless it is only a scrawl beside a clear number */
+            for(const q of N)for(const t of q.r)t.p=Math.min(t.p,.8);crossed=true}
           else if(N.some((q,i)=>i&&q.p.x0-N[i-1].p.x1>H*.8)){N.sort((x,y)=>y.ok-x.ok);N=[N[0]];for(const t of N[0].r)t.p=Math.min(t.p,.8);crossed=true}
         }
       }
